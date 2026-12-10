@@ -1,0 +1,163 @@
+package com.rex.tunnel
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** VPN state, the log, and the Xray config builder. One process, so the screens read this directly. */
+object Core {
+    const val OFF = 0
+    const val CONNECTING = 1
+    const val ON = 2
+
+    @Volatile var state = OFF
+    @Volatile var since = 0L
+    var name = ""
+    val logs = ArrayList<String>()
+    private val listeners = ArrayList<() -> Unit>()
+    private val main = Handler(Looper.getMainLooper())
+    private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+
+    fun listen(f: () -> Unit) { listeners.add(f) }
+    fun unlisten(f: () -> Unit) { listeners.remove(f) }
+    fun changed() = main.post { listeners.toList().forEach { it() } }
+
+    fun log(s: String) {
+        synchronized(logs) {
+            logs.add("[" + fmt.format(Date()) + "] " + s)
+            while (logs.size > 400) logs.removeAt(0)
+        }
+        changed()
+    }
+
+    fun go(s: Int) { state = s; if (s == ON) since = System.currentTimeMillis(); changed() }
+
+    // ---- settings ----
+    fun dns(c: Context) = listOf(Store.str(c, "dns1", "1.1.1.1"), Store.str(c, "dns2", "1.0.0.1")).filter { it.isNotBlank() }
+
+    /** Full Xray config. tun = with the TUN inbound (VPN), else outbounds only (ping test). */
+    fun config(c: Context, n: Node, tun: Boolean, localPort: Int = 0): String {
+        val frag = Store.flag(c, "frag", false)
+        val o = JSONObject()
+        o.put("log", JSONObject().put("loglevel", "warning"))
+        o.put("stats", JSONObject())
+        o.put("policy", JSONObject()
+            .put("levels", JSONObject().put("8", JSONObject().put("handshake", 4).put("connIdle", 300).put("uplinkOnly", 1).put("downlinkOnly", 1)))
+            .put("system", JSONObject().put("statsOutboundUplink", true).put("statsOutboundDownlink", true)))
+        val sniff = JSONObject().put("enabled", Store.flag(c, "sniff", true)).put("destOverride", JSONArray(listOf("http", "tls", "quic")))
+        val ins = JSONArray()
+        if (tun) {
+            ins.put(JSONObject().put("tag", "tun").put("protocol", "tun")
+                .put("settings", JSONObject().put("name", "xray0").put("MTU", 1500).put("userLevel", 8)).put("sniffing", sniff))
+            val share = Store.flag(c, "share", false)
+            ins.put(JSONObject().put("tag", "socks").put("listen", if (share) "0.0.0.0" else "127.0.0.1")
+                .put("port", Store.str(c, "socks", "10808").toIntOrNull() ?: 10808).put("protocol", "socks")
+                .put("settings", JSONObject().put("auth", "noauth").put("udp", true).put("userLevel", 8)).put("sniffing", sniff))
+        }
+        o.put("inbounds", ins)
+        val outs = JSONArray()
+        val tcpOnly = localPort > 0 && n.type in setOf("dnstt", "vay", "slip")   // SSH carries TCP only
+        outs.put(n.outbound(Store.flag(c, "mux", false), frag && localPort == 0 && n.type !in setOf("hy2", "wg"), localPort))
+        if (tcpOnly) outs.put(JSONObject().put("tag", "dns-out").put("protocol", "dns"))
+        outs.put(JSONObject().put("tag", "direct").put("protocol", "freedom").put("settings", JSONObject().put("domainStrategy", "UseIP")))
+        outs.put(JSONObject().put("tag", "block").put("protocol", "blackhole"))
+        if (frag) outs.put(JSONObject().put("tag", "fragment").put("protocol", "freedom")
+            .put("settings", JSONObject().put("fragment", JSONObject().put("packets", Store.str(c, "frag_p", "tlshello"))
+                .put("length", Store.str(c, "frag_l", "50-100")).put("interval", Store.str(c, "frag_i", "10-20")))))
+        o.put("outbounds", outs)
+        val ds = if (tcpOnly) dns(c).map { "tcp://$it" } else dns(c)   // SSH carries TCP only: DNS over TCP
+        o.put("dns", JSONObject().put("servers", JSONArray(ds)).put("queryStrategy", if (Store.flag(c, "ipv6", false)) "UseIP" else "UseIPv4"))
+        val rules = JSONArray()
+        if (tcpOnly) rules.put(JSONObject().put("type", "field").put("network", "udp").put("port", "53").put("outboundTag", "dns-out"))
+        if (Store.flag(c, "lan", true)) rules.put(JSONObject().put("type", "field").put("outboundTag", "direct")
+            .put("ip", JSONArray(listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "fc00::/7", "fe80::/10"))))
+        o.put("routing", JSONObject().put("domainStrategy", "AsIs").put("rules", rules))
+        return o.toString()
+    }
+
+    @Volatile private var envReady = false
+    @Synchronized fun env(c: Context) {
+        if (envReady) return
+        try { libv2ray.Libv2ray.initCoreEnv(c.filesDir.absolutePath, ""); envReady = true; log("Xray core " + libv2ray.Libv2ray.checkVersionX()) } catch (e: Throwable) { log("Xray core: " + (e.message ?: "error")) }
+    }
+
+    /** Self-signed TLS (allowInsecure in the link): Xray now wants the certificate pin instead, so read it from the server once and keep it. */
+    fun pinned(c: Context, p: Profile): Node? {
+        val n = p.node ?: return null
+        env(c)
+        if (n.sec != "tls" || !n.insecure || n.pcs.isNotEmpty()) return n
+        val r = try {
+            JSONObject(libv2ray.Libv2ray.fetchTlsCertSha256(JSONObject().put("address", n.addr).put("port", n.port)
+                .put("serverName", n.sni.ifEmpty { n.host.ifEmpty { n.addr } }).put("timeoutMs", 8000).toString()))
+        } catch (e: Throwable) { JSONObject().put("error", e.message ?: "error") }
+        val sha = r.optString("sha256")
+        if (sha.isEmpty()) { log("Could not read the server certificate: " + r.optString("error")); return n }
+        n.pcs = sha
+        val all = Store.profiles(c)
+        all.firstOrNull { it.id == p.id }?.link = n.toLink()
+        Store.saveProfiles(c, all)
+        log("Pinned the server certificate (" + sha.take(12) + "…)")
+        return n
+    }
+
+    /** Real delay through the config (ms), -1 when it does not connect. */
+    fun ping(c: Context, n: Node): Int = if (Helper.needs(n)) -1 else try {
+        env(c)
+        libv2ray.Libv2ray.measureOutboundDelay(config(c, n, false), "https://www.gstatic.com/generate_204").toInt()
+    } catch (e: Throwable) { log("Ping " + n.name + ": " + (e.message ?: e.javaClass.simpleName).take(160)); -1 }
+
+    /** Delay of a real request through the running VPN (local socks inbound), ms. */
+    fun tunnelPing(c: Context): Int = try {
+        val px = java.net.Proxy(java.net.Proxy.Type.SOCKS, java.net.InetSocketAddress("127.0.0.1", Store.str(c, "socks", "10808").toIntOrNull() ?: 10808))
+        var best = -1
+        for (k in 0..1) {
+            val t0 = System.nanoTime()
+            val h = java.net.URL("https://www.gstatic.com/generate_204").openConnection(px) as HttpURLConnection
+            h.connectTimeout = 8000; h.readTimeout = 8000
+            h.responseCode
+            h.disconnect()
+            val ms = ((System.nanoTime() - t0) / 1_000_000).toInt()
+            if (best < 0 || ms < best) best = ms
+        }
+        best
+    } catch (e: Throwable) { -1 }
+
+    /** Download a subscription and read its links. A self-signed panel certificate is trusted on first use and pinned. */
+    fun fetchSub(url: String, pin: String): Pair<List<Node>, String> {
+        fun get(tm: javax.net.ssl.X509TrustManager?): String {
+            val c = URL(url).openConnection() as HttpURLConnection
+            if (tm != null && c is javax.net.ssl.HttpsURLConnection) {
+                val ctx = javax.net.ssl.SSLContext.getInstance("TLS")
+                ctx.init(null, arrayOf(tm), null)
+                c.sslSocketFactory = ctx.socketFactory
+                c.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
+            }
+            c.connectTimeout = 15000
+            c.readTimeout = 20000
+            c.setRequestProperty("User-Agent", "ReXTunnel")
+            try {
+                if (c.responseCode != 200) throw Exception("HTTP " + c.responseCode)
+                return c.inputStream.use { String(it.readBytes(), Charsets.UTF_8) }
+            } finally { c.disconnect() }
+        }
+        if (pin.isEmpty()) try { return Node.parseMany(get(null)) to "" } catch (e: javax.net.ssl.SSLException) { }
+        var seen = ""
+        val tm = object : javax.net.ssl.X509TrustManager {
+            override fun checkClientTrusted(chain: Array<out java.security.cert.X509Certificate>?, authType: String?) {}
+            override fun checkServerTrusted(chain: Array<out java.security.cert.X509Certificate>?, authType: String?) {
+                val d = java.security.MessageDigest.getInstance("SHA-256").digest(chain!![0].encoded).joinToString("") { "%02x".format(it) }
+                seen = d
+                if (pin.isNotEmpty() && d != pin) throw java.security.cert.CertificateException("The panel certificate changed")
+            }
+            override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = arrayOf()
+        }
+        return Node.parseMany(get(tm)) to seen
+    }
+}

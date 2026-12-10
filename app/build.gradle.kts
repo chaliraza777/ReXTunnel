@@ -1,0 +1,58 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+val vc = (System.getenv("RX_VC") ?: "1").toInt()
+
+android {
+    namespace = "com.rex.tunnel"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "com.rex.tunnel"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 100 + vc
+        versionName = "0.1.$vc"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+    }
+    signingConfigs {
+        create("rx") {
+            val ks = System.getenv("RX_KS")
+            if (ks != null) {
+                storeFile = file(ks)
+                storePassword = System.getenv("RX_PW")
+                keyAlias = "rexui"
+                keyPassword = System.getenv("RX_PW")
+            }
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = if (System.getenv("RX_KS") != null) signingConfigs.getByName("rx") else signingConfigs.getByName("debug")
+        }
+    }
+    packaging { jniLibs { useLegacyPackaging = true } }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+}
+
+dependencies {
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.viewpager2:viewpager2:1.1.0")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("com.github.mwiede:jsch:0.2.20")
+}

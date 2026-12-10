@@ -1,0 +1,200 @@
+package com.rex.tunnel
+
+import android.os.Bundle
+import android.text.InputType
+import android.view.Gravity
+import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import java.util.UUID
+
+/** Edit a config (or write a new one by hand). Host / SNI may only be your own server (same domain or IP as the address). */
+class EditActivity : AppCompatActivity() {
+    private lateinit var n: Node
+    private var pid: String? = null
+    private var group = "default"
+    private var origSni = ""
+    private var origHost = ""
+    private lateinit var pane: LinearLayout
+    private val f = HashMap<String, EditText>()
+    private lateinit var msg: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        pid = intent.getStringExtra("id")
+        val p = pid?.let { id -> Store.profiles(this).firstOrNull { it.id == id } }
+        n = p?.node ?: Node().also { it.type = intent.getStringExtra("type") ?: "vless"; if (it.type == "trojan") it.sec = "tls"; if (it.type == "ss") it.method = "2022-blake3-aes-128-gcm"; if (it.type == "wg") it.port = 51820 }
+        group = p?.group ?: (intent.getStringExtra("group") ?: "default")
+        origSni = n.sni; origHost = n.host
+
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        val bar = LinearLayout(this)
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setPadding(dp(8), dp(12), dp(8), dp(8))
+        bar.addView(top("✕") { finish() })
+        bar.addView(label(if (p == null) "New config" else "Edit config", 18f, C.text, true).also { it.setPadding(dp(8), 0, 0, 0) }, lp(0, WRAP, 1f))
+        bar.addView(top("✓") { save() })
+        root.addView(bar)
+        pane = LinearLayout(this)
+        pane.orientation = LinearLayout.VERTICAL
+        pane.setPadding(dp(16), 0, dp(16), dp(40))
+        val sv = ScrollView(this)
+        sv.addView(pane)
+        root.addView(sv, lp(MATCH, 0, 1f))
+        root.safeArea()
+        setContentView(root)
+        draw()
+    }
+
+    private fun top(t: String, go: () -> Unit): TextView {
+        val v = label(t, 22f, C.accent, true)
+        v.gravity = Gravity.CENTER
+        v.background = press(0, dp(22).toFloat())
+        v.setOnClickListener { go() }
+        v.layoutParams = lp(dp(44), dp(44))
+        return v
+    }
+
+    private fun read() {
+        fun g(k: String) = f[k]?.text?.toString()?.trim()
+        g("name")?.let { n.name = it }
+        g("addr")?.let { n.addr = it }
+        g("port")?.toIntOrNull()?.let { n.port = it }
+        g("id")?.let { n.id = it }
+        g("method")?.let { n.method = it }
+        g("flow")?.let { n.flow = it }
+        g("path")?.let { n.path = it }
+        g("host")?.let { n.host = it }
+        g("sni")?.let { n.sni = it }
+        g("fp")?.let { n.fp = it }
+        g("alpn")?.let { n.alpn = it }
+        g("pbk")?.let { n.pbk = it }
+        g("sid")?.let { n.sid = it }
+        g("obfs")?.let { n.obfs = it }
+        g("hop")?.let { n.hop = it.replace(" ", "") }
+        g("pcs")?.let { n.pcs = it.replace(":", "").lowercase() }
+        g("wgip")?.let { n.wgIp = it }
+        g("psk")?.let { n.psk = it }
+        g("mtu")?.toIntOrNull()?.let { n.mtu = it }
+    }
+
+    private fun field(k: String, title: String, v: String, num: Boolean = false, hint: String = "") {
+        pane.addView(label(title, 12f, C.muted).also { it.setPadding(dp(4), dp(12), 0, dp(4)) })
+        val e = input(hint, v, if (num) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        f[k] = e
+        pane.addView(e)
+    }
+
+    private fun choice(title: String, opts: List<Pair<String, String>>, cur: String, set: (String) -> Unit) {
+        pane.addView(label(title, 12f, C.muted).also { it.setPadding(dp(4), dp(12), 0, dp(4)) })
+        val hs = HorizontalScrollView(this)
+        hs.isHorizontalScrollBarEnabled = false
+        val r = LinearLayout(this)
+        for ((k, t) in opts) {
+            val c = chip(t, k == cur)
+            c.setOnClickListener { read(); set(k); draw() }
+            r.addView(c, lp(WRAP, WRAP).also { it.marginEnd = dp(6) })
+        }
+        hs.addView(r)
+        pane.addView(hs)
+    }
+
+    private fun draw() {
+        pane.removeAllViews()
+        f.clear()
+        choice("Protocol", listOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks", "hy2" to "Hysteria2", "wg" to "WireGuard"), n.type) {
+            if (it == "wg" && n.type != "wg") n.port = 51820 else if (it != "wg" && n.type == "wg") n.port = 443
+            n.type = it
+        }
+        field("name", "Remarks", n.name, hint = "My server")
+        field("addr", "Address", n.addr, hint = "vpn.example.com")
+        field("port", "Port", n.port.toString(), true)
+        if (n.type == "hy2" || n.type == "wg") { drawUdp(); return }
+        when (n.type) {
+            "vless" -> { field("id", "UUID", n.id); field("flow", "Flow (empty or xtls-rprx-vision)", n.flow) }
+            "vmess" -> { field("id", "UUID", n.id); field("method", "Security (auto, aes-128-gcm, chacha20-poly1305, none)", n.method.ifEmpty { "auto" }) }
+            "trojan" -> field("id", "Password", n.id)
+            "ss" -> { field("method", "Method", n.method); field("id", "Password", n.id) }
+        }
+        if (n.type != "ss") {
+            choice("Transport", listOf("tcp" to "TCP", "ws" to "WebSocket", "grpc" to "gRPC", "xhttp" to "XHTTP", "httpupgrade" to "HTTPUpgrade"), n.net) { n.net = it }
+            if (n.net != "tcp") {
+                field("path", if (n.net == "grpc") "Service name" else "Path", n.path, hint = if (n.net == "grpc") "grpc" else "/")
+                if (n.net != "grpc") field("host", "Host (your server, empty = address)", n.host)
+            }
+            choice("Security", listOf("none" to "None", "tls" to "TLS", "reality" to "Reality"), n.sec) { n.sec = it }
+            if (n.sec != "none") {
+                field("sni", "SNI (your server, empty = address)", n.sni)
+                field("fp", "Fingerprint (chrome, firefox, safari…)", n.fp.ifEmpty { "chrome" })
+                if (n.sec == "tls") field("alpn", "ALPN (h2,http/1.1)", n.alpn)
+                if (n.sec == "reality") { field("pbk", "Public key", n.pbk); field("sid", "Short ID", n.sid) }
+            }
+        }
+        msg = label("", 13f, C.red)
+        msg.setPadding(dp(4), dp(14), 0, 0)
+        pane.addView(msg)
+        val raw = label("", 11f, C.muted)
+        raw.typeface = android.graphics.Typeface.MONOSPACE
+        raw.setTextIsSelectable(true)
+        raw.setPadding(dp(4), dp(14), 0, 0)
+        raw.text = try { n.toLink() } catch (e: Exception) { "" }
+        pane.addView(label("Link", 12f, C.muted).also { it.setPadding(dp(4), dp(16), 0, 0) })
+        pane.addView(raw)
+        val b = button("✓  Save", true)
+        b.setOnClickListener { save() }
+        pane.addView(b, lp(MATCH, WRAP).also { it.topMargin = dp(18) })
+    }
+
+    /** Hysteria2 and WireGuard (UDP, run by Xray). */
+    private fun drawUdp() {
+        if (n.type == "hy2") {
+            field("id", "Password (user:password)", n.id)
+            field("sni", "SNI (your server, empty = address)", n.sni)
+            field("hop", "Port hopping (empty = off, e.g. 20000-30000)", n.hop)
+            field("obfs", "Obfuscation password (salamander, empty = off)", n.obfs)
+            field("pcs", "Certificate pin SHA-256 (self-signed server)", n.pcs)
+        } else {
+            field("id", "Private key", n.id)
+            field("wgip", "Address (e.g. 10.66.0.2/32)", n.wgIp)
+            field("pbk", "Peer public key", n.pbk)
+            field("psk", "Preshared key (optional)", n.psk)
+            field("mtu", "MTU", n.mtu.toString(), true)
+        }
+        msg = label("", 13f, C.red)
+        msg.setPadding(dp(4), dp(14), 0, 0)
+        pane.addView(msg)
+        val b = button("✓  Save", true)
+        b.setOnClickListener { save() }
+        pane.addView(b, lp(MATCH, WRAP).also { it.topMargin = dp(18) })
+    }
+
+    /** Your own server: the same name or IP as the address, or a name under the same domain (vpn2.example.com and cdn.example.com). */
+    private fun own(h: String, addr: String): Boolean {
+        val a = h.lowercase().trim().trimEnd('.'); val b = addr.lowercase().trim()
+        if (a.isEmpty() || a == b) return true
+        fun base(x: String) = if (x.any { it.isLetter() }) x.split('.').takeLast(2).joinToString(".") else x
+        return a.any { it.isLetter() } && b.any { it.isLetter() } && base(a) == base(b)
+    }
+
+    private fun save() {
+        read()
+        if (n.addr.isEmpty()) { msg.text = "Write the server address"; return }
+        if (n.port !in 1..65535) { msg.text = "Port must be 1 to 65535"; return }
+        if (n.id.isEmpty()) { msg.text = when (n.type) { "vless", "vmess" -> "Write the UUID"; "wg" -> "Write the private key"; else -> "Write the password" }; return }
+        if (n.type == "wg" && (n.pbk.isEmpty() || n.wgIp.isEmpty())) { msg.text = "Write the address and the peer public key"; return }
+        if ((n.sni != origSni && !own(n.sni, n.addr)) || (n.host != origHost && !own(n.host, n.addr))) {
+            msg.text = "Host and SNI can only be your own server (" + n.addr + " or a name under the same domain)"; return
+        }
+        val l = Store.profiles(this)
+        val link = n.toLink()
+        val p = l.firstOrNull { it.id == pid }
+        if (p != null) { p.link = link; p.ping = -1 } else { val id = UUID.randomUUID().toString(); l.add(Profile(id, group, link)); Store.select(this, id) }
+        Store.saveProfiles(this, l)
+        toast("Saved")
+        finish()
+    }
+}

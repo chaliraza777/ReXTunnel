@@ -1,0 +1,3 @@
+- New ReXTunnel: subscriptions and V2Ray configs (VLESS, VMess, Trojan, Shadowsocks, Reality, XHTTP...)
+- Hysteria2 (with port hopping and obfs) and WireGuard (links and .conf files)
+- Light and dark theme
