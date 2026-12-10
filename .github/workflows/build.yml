@@ -82,8 +82,10 @@ jobs:
           cargo install cargo-ndk --locked
           export ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME ANDROID_PLATFORM=26
           cd /tmp/ssr
-          for a in arm64-v8a:aarch64-linux-android armeabi-v7a:armv7-linux-androideabi; do
-            abi=${a%%:*}; t=${a#*:}
+          TC=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+          for a in arm64-v8a:aarch64-linux-android:aarch64-linux-android26 armeabi-v7a:armv7-linux-androideabi:armv7a-linux-androideabi26; do
+            abi=${a%%:*}; r=${a#*:}; t=${r%%:*}; cl=${r#*:}
+            export CC=$TC/$cl-clang AR=$TC/llvm-ar   # slipstream-ffi builds its own C files with $CC
             # 1st pass builds the vendored OpenSSL; picoquic's CMake (NDK toolchain) can not find it by itself,
             # so the 2nd pass names the files directly.
             ANDROID_ABI=$abi cargo ndk -t $abi -P 26 build --release -p slipstream-client --features openssl-vendored,picoquic-minimal-build >/dev/null 2>&1 || true
