@@ -60,6 +60,10 @@ object Core {
             ins.put(JSONObject().put("tag", "socks").put("listen", if (share) "0.0.0.0" else "127.0.0.1")
                 .put("port", Store.str(c, "socks", "10808").toIntOrNull() ?: 10808).put("protocol", "socks")
                 .put("settings", JSONObject().put("auth", "noauth").put("udp", true).put("userLevel", 8)).put("sniffing", sniff))
+            // HTTP proxy too (phones and TVs on the hotspot often only have an HTTP proxy setting)
+            ins.put(JSONObject().put("tag", "http").put("listen", if (share) "0.0.0.0" else "127.0.0.1")
+                .put("port", Store.str(c, "http", "10809").toIntOrNull() ?: 10809).put("protocol", "http")
+                .put("settings", JSONObject().put("userLevel", 8)).put("sniffing", sniff))
         }
         o.put("inbounds", ins)
         val outs = JSONArray()

@@ -75,13 +75,28 @@ class SettingsActivity : Base() {
             .setNegativeButton("Cancel", null).show()
     }
 
+    /** This phone's addresses on Wi-Fi / hotspot (what other devices type as the proxy). */
+    private fun myIps(): List<String> = try {
+        java.net.NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback && !it.name.startsWith("tun") && !it.name.startsWith("rmnet") && !it.name.startsWith("ccmni") }
+            .flatMap { i -> i.inetAddresses.toList().filterIsInstance<java.net.Inet4Address>().map { it.hostAddress ?: "" } }.filter { it.isNotEmpty() }.distinct()
+    } catch (e: Exception) { listOf() }
+
     private fun draw() {
         pane.removeAllViews()
         sec("General")
         tog("ipv6", false, "Enable IPv6", "Your server must support IPv6")
         tog("lan", true, "Bypass LAN", "Reach your router, printer and camera directly")
-        txt("socks", "10808", "Socks local port", true)
-        tog("share", false, "Proxy tethering", "Share the VPN to your hotspot: socks5 on this phone's IP and the port above")
+        sec("Proxy tethering (hotspot)")
+        tog("share", false, "Share the VPN on the hotspot", "Other devices on your Wi-Fi hotspot use this phone's proxy")
+        txt("socks", "10808", "SOCKS5 port", true)
+        txt("http", "10809", "HTTP proxy port", true)
+        if (Store.flag(this, "share", false)) {
+            val ips = myIps()
+            row(if (ips.isEmpty()) "Turn on the hotspot" else "Set on the other device", if (ips.isEmpty()) "No hotspot / Wi-Fi address found yet"
+                else ips.joinToString("\n") { "HTTP proxy  $it : " + Store.str(this, "http", "10809") + "\nSOCKS5  $it : " + Store.str(this, "socks", "10808") }, null) { draw() }
+            row("Note", "Reconnect the VPN after changing these. Works while the VPN is connected.", null) { }
+        }
+        sec("Network")
         row("Battery optimization", "Keep the VPN alive in the background", null) {
             try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) } catch (e: Exception) {
                 try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (x: Exception) { }

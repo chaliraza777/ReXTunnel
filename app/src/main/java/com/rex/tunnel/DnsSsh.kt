@@ -16,39 +16,59 @@ import java.net.Socket
  * that reaches the server's SSH; we log in over it and give Xray a local SOCKS5 port (TCP; DNS goes over TCP).
  */
 class DnsSsh(private val c: Context, private val n: Node) : Helper {
+    private val nm = Node.TUNNELS[n.type] ?: n.type
+    private val ssh = n.type != "v2dns"   // V2Ray + DNS: Xray talks VLESS straight into the tunnel
     private var proc: Process? = null
     private var session: Session? = null
     private var server: ServerSocket? = null
     @Volatile private var running = false
     override var port = 0
         private set
-    override val alive: Boolean get() = running && proc?.isAlive == true && session?.isConnected == true
+    override val alive: Boolean get() = running && proc?.isAlive == true && (!ssh || session?.isConnected == true)
+
+    /** How the queries reach the resolver: -udp host:53, -dot host:853 or -doh https://… */
+    private fun transport(res: String): List<String> = when (n.dnsMode) {
+        "dot" -> listOf("-dot", if (res.substringAfterLast(':', "") == "53") res.substringBeforeLast(':') + ":853" else res)
+        "doh" -> listOf("-doh", if (n.res.startsWith("https://")) n.res else "https://" + res.substringBeforeLast(':') + "/dns-query")
+        else -> listOf("-udp", res)
+    }
 
     private fun cmd(bin: String, res: String, local: Int): List<String> = when (n.type) {
-        "dnstt" -> listOf(bin, "-udp", res, "-pubkey", n.pbk, n.ns, "127.0.0.1:$local")
-        "vay" -> listOf(bin, "-udp", res, "-pubkey", n.pbk, "-domain", n.ns, "-listen", "127.0.0.1:$local", "-log-level", "warning")
-        else -> listOf(bin, "--tcp-listen-port", local.toString(), "--resolver", res, "--domain", n.ns)
+        "dnstt", "v2dns" -> listOf(bin) + transport(res) + listOf("-pubkey", n.pbk, n.ns, "127.0.0.1:$local")
+        "vay" -> listOf(bin) + transport(res) + listOf("-pubkey", n.pbk, "-domain", n.ns, "-listen", "127.0.0.1:$local", "-log-level", "warning",
+            "-record-type", n.rtype) + (if (n.qlen > 0) listOf("-max-qname-len", n.qlen.toString()) else listOf()) +
+            (if (n.rps > 0) listOf("-rps", n.rps.toString()) else listOf())
+        else -> listOf(bin, "--tcp-listen-port", local.toString(), "--tcp-listen-host", "127.0.0.1", if (n.authMode) "--authoritative" else "--resolver", res,
+            "--domain", n.ns, "--keep-alive-interval", n.keep.coerceIn(100, 65000).toString()) +
+            (if (n.cc.isNotEmpty()) listOf("--congestion-control", n.cc) else listOf()) + (if (n.gso) listOf("--gso") else listOf())
     }
 
     override fun start() {
-        val lib = mapOf("dnstt" to "libdnstt.so", "vay" to "libvaydns.so", "slip" to "libslipstream.so")[n.type] ?: throw Exception("unknown tunnel")
+        val lib = mapOf("dnstt" to "libdnstt.so", "v2dns" to "libdnstt.so", "vay" to "libvaydns.so", "slip" to "libslipstream.so")[n.type] ?: throw Exception("unknown tunnel")
         val bin = File(c.applicationInfo.nativeLibraryDir, lib)
-        if (!bin.exists()) throw Exception(Node.DNS[n.type] + " engine is missing in this build")
+        if (!bin.exists()) throw Exception(nm + " engine is missing in this build")
         if (n.type != "slip" && n.pbk.isEmpty()) throw Exception("The public key is missing")
-        val rh = n.res.substringBeforeLast(':', n.res).trim('[', ']')
-        val rp = n.res.substringAfterLast(':', "53").toIntOrNull() ?: 53
+        val r0 = if (n.res.startsWith("https://")) n.res.removePrefix("https://").substringBefore('/') else n.res
+        val rh = (if (r0.contains(':') && !r0.startsWith("[") && r0.count { it == ':' } == 1) r0.substringBeforeLast(':') else r0.substringBeforeLast("]:", r0)).trim('[', ']')
+        val rp = r0.substringAfterLast(':', "").toIntOrNull() ?: if (n.dnsMode == "dot") 853 else if (n.dnsMode == "doh") 443 else 53
         val rip = InetAddress.getByName(rh).hostAddress ?: rh
         val res = (if (rip.contains(':')) "[$rip]" else rip) + ":" + rp
         val local = UdpCustom.freePort()
-        Core.log(Node.DNS[n.type] + " · " + n.ns + " via " + res)
+        Core.log(nm + " · " + n.ns + " via " + res)
         val p = ProcessBuilder(cmd(bin.absolutePath, res, local)).redirectErrorStream(true).start()
         proc = p
-        Thread { try { p.inputStream.bufferedReader().forEachLine { l -> val s = l.trim(); if (s.isNotEmpty() && !s.contains("debug", true)) Core.log(Node.DNS[n.type] + ": " + s.take(160)) } } catch (e: Exception) { } }.start()
+        Thread { try { p.inputStream.bufferedReader().forEachLine { l -> val s = l.trim(); if (s.isNotEmpty() && !s.contains("debug", true)) Core.log(nm + ": " + s.take(160)) } } catch (e: Exception) { } }.start()
         val t0 = System.currentTimeMillis()
         while (!UdpCustom.open(local)) {
-            if (!p.isAlive) throw Exception(Node.DNS[n.type] + " stopped")
-            if (System.currentTimeMillis() - t0 > 10000) { stop(); throw Exception(Node.DNS[n.type] + " did not start") }
+            if (!p.isAlive) throw Exception(nm + " stopped")
+            if (System.currentTimeMillis() - t0 > 10000) { stop(); throw Exception(nm + " did not start") }
             Thread.sleep(200)
+        }
+        if (!ssh) {   // V2Ray + DNS: Xray connects VLESS to this port itself
+            port = local
+            running = true
+            Core.log("$nm tunnel ready")
+            return
         }
         val user = n.id.substringBefore(':'); val pw = n.id.substringAfter(':', "")
         val ses = JSch().getSession(user, "127.0.0.1", local)
@@ -59,9 +79,9 @@ class DnsSsh(private val c: Context, private val n: Node) : Helper {
         ses.setConfig("compression.c2s", "none")
         ses.setServerAliveInterval(20000)
         ses.setServerAliveCountMax(4)
-        try { ses.connect(45000) } catch (e: Exception) { stop(); throw Exception("SSH login over " + Node.DNS[n.type] + ": " + (e.message ?: "failed")) }
+        try { ses.connect(45000) } catch (e: Exception) { stop(); throw Exception("SSH login over " + nm + ": " + (e.message ?: "failed")) }
         session = ses
-        Core.log("SSH login OK · $user (" + Node.DNS[n.type] + ")")
+        Core.log("SSH login OK · $user (" + nm + ")")
         val ss = ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"))
         server = ss
         port = ss.localPort

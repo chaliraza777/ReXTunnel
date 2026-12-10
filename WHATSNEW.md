@@ -1,2 +1,7 @@
-- No-TLS VLESS / Trojan (port 80, CDN): the ping test now works too (the connection is redirected inside Xray, no extra local port)
-- Dark theme: neutral dark grey, white text on the violet buttons
+- ＋ button in the top bar (next to ⋮) to add a config
+- Edit screen: choices are one box (tap to pick), clearer dark titles, DNS resolver quick picks
+- V2Ray + DNS (VLESS inside the dnstt tunnel, ReXUI DNS users)
+- VayDNS: DNS transport (UDP, DoT, DoH), record type (TXT, CNAME, A, AAAA…), query length, rate limit
+- SlowDNS: DNS transport (UDP, DoT, DoH)
+- Slipstream: keep-alive, congestion control (BBR / DCUBIC), authoritative mode, GSO
+- Proxy tethering: SOCKS5 and HTTP proxy on the hotspot, own ports, shows the address to type on the other device

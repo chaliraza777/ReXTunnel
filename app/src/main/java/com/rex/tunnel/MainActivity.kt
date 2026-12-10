@@ -68,6 +68,7 @@ class MainActivity : Base() {
         bar.addView(ico("paste") { importClipboard() })
         bar.addView(ico("qr") { scanQr() })
         bar.addView(ico(if (C.light) "moon" else "sun") { Store.setFlag(this, "light", !C.light); recreate() })
+        bar.addView(ico("plus") { addMenu() })
         val more = ico("more") { }
         more.setOnClickListener { moreMenu(more) }
         bar.addView(more)
@@ -207,7 +208,6 @@ class MainActivity : Base() {
         add("Sort by ping") { sortByPing() }
         if (g != null) add("Update subscription") { update(g) }
         add("Add subscription") { addSub() }
-        add("Add config by hand") { addMenu() }
         add("Delete configs that failed") { deleteFailed() }
         pw.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
         pw.showAsDropDown(anchor, -dp(190), 0)
@@ -418,6 +418,7 @@ class MainActivity : Base() {
             Item("＋", "SSH · SlowDNS (manual)", C.accent) { manual("dnstt") },
             Item("＋", "SSH · VayDNS (manual)", C.accent) { manual("vay") },
             Item("＋", "SSH · Slipstream (manual)", C.accent) { manual("slip") },
+            Item("＋", "V2Ray + DNS (manual)", C.accent) { manual("v2dns") },
         ))
     }
 

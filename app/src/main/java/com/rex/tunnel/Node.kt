@@ -36,12 +36,21 @@ class Node {
     var mtu = 1420              // wg
     var ns = ""                 // dns tunnels: the tunnel domain (NS)
     var res = "1.1.1.1:53"      // dns tunnels: the DNS resolver
+    var dnsMode = "udp"         // dns tunnels: udp | dot | doh (how the queries reach the resolver)
+    var rtype = "txt"           // VayDNS: record type (must match the server)
+    var qlen = 0                // VayDNS: max query name length, 0 = default
+    var rps = 0                 // VayDNS: queries per second, 0 = unlimited
+    var keep = 400              // Slipstream: QUIC keep-alive (ms)
+    var cc = ""                 // Slipstream: congestion control (bbr | dcubic, empty = default)
+    var authMode = false        // Slipstream: --authoritative
+    var gso = false             // Slipstream: --gso
 
     val label: String get() {
         if (type == "hy2") return "(Hysteria2" + (if (hop.isNotEmpty()) " + hop" else "") + ")"
         if (type == "wg") return "(WireGuard)"
         if (type == "udp") return "(UDP Custom)"
         if (type in DNS) return "(SSH · " + DNS[type] + ")"
+        if (type == "v2dns") return "(V2Ray + DNS)"
         val t = mapOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks")[type] ?: type
         val n = if (net == "tcp" || net == "raw") "" else " " + net.uppercase()
         val s = when (sec) { "tls" -> " + TLS"; "reality" -> " + Reality"; else -> if (type == "vless" || type == "trojan") " · no TLS" else "" }
@@ -66,10 +75,20 @@ class Node {
             val ui = id.split(':').joinToString(":") { enc(it) }
             return "hysteria2://$ui@${hostPart()}:$port" + (if (hop.isNotEmpty()) ",$hop" else "") + "/?" + q.entries.joinToString("&") { it.key + "=" + enc(it.value) } + "#$nm"
         }
-        if (type in DNS) {
+        if (type in TUNNELS) {
             val ui = id.split(':').joinToString(":") { enc(it) }
-            val q = "ns=" + enc(ns) + "&res=" + enc(res) + (if (pbk.isNotEmpty()) "&pubkey=" + enc(pbk) else "")
-            return "rexdns://$type/$ui@${hostPart()}?$q#$nm"
+            val q = LinkedHashMap<String, String>()
+            q["ns"] = ns; q["res"] = res
+            if (pbk.isNotEmpty()) q["pubkey"] = pbk
+            if (dnsMode != "udp") q["mode"] = dnsMode
+            if (rtype != "txt") q["rt"] = rtype
+            if (qlen > 0) q["ql"] = qlen.toString()
+            if (rps > 0) q["rps"] = rps.toString()
+            if (keep != 400) q["ka"] = keep.toString()
+            if (cc.isNotEmpty()) q["cc"] = cc
+            if (authMode) q["auth"] = "1"
+            if (gso) q["gso"] = "1"
+            return "rexdns://$type/$ui@${hostPart()}?" + q.entries.joinToString("&") { it.key + "=" + enc(it.value) } + "#$nm"
         }
         if (type == "udp") {
             val ui = id.split(':').joinToString(":") { enc(it) }
@@ -111,6 +130,13 @@ class Node {
 
     /** Xray outbound (tag "proxy"). localPort > 0: a local helper (SSH over a DNS tunnel, UDP Custom) gives SOCKS there. */
     fun outbound(mux: Boolean, fragment: Boolean, localPort: Int = 0): JSONObject {
+        if (localPort > 0 && type == "v2dns") {
+            // V2Ray + DNS: VLESS (no TLS, the DNS tunnel is encrypted) to the local dnstt port; Mux keeps it to one stream
+            val s = JSONObject().put("address", "127.0.0.1").put("port", localPort).put("id", id).put("encryption", "none")
+            return JSONObject().put("tag", "proxy").put("protocol", "vless").put("settings", s)
+                .put("streamSettings", JSONObject().put("network", "raw"))
+                .put("mux", JSONObject().put("enabled", true).put("concurrency", 8).put("xudpConcurrency", 8).put("xudpProxyUDP443", "reject"))
+        }
         if (localPort > 0) return JSONObject().put("tag", "proxy").put("protocol", "socks")
             .put("settings", JSONObject().put("address", "127.0.0.1").put("port", localPort))
         if (type == "hy2") {
@@ -296,6 +322,9 @@ class Node {
 
         /** SSH over SlowDNS (DNSTT), VayDNS or Slipstream. */
         val DNS = linkedMapOf("dnstt" to "SlowDNS", "vay" to "VayDNS", "slip" to "Slipstream")
+        /** Every DNS tunnel type: the SSH ones and V2Ray + DNS (VLESS inside dnstt, ReXUI "DNS users"). */
+        val TUNNELS = LinkedHashMap(DNS).also { it["v2dns"] = "V2Ray + DNS" }
+        val RTYPES = listOf("txt", "cname", "a", "aaaa", "mx", "ns", "srv", "caa", "null")
 
         /** slipnet:// link from ReXUI / SlipGate (base64 of fields joined by |): the SSH-over-DNS kinds. */
         private fun slipnet(link: String): Node? {
@@ -310,6 +339,8 @@ class Node {
             n.id = f[12] + ":" + f[13]
             n.addr = f[19].ifEmpty { f[3] }
             n.port = f[17].toIntOrNull() ?: 22
+            if (n.type == "slip") { n.keep = f[6].toIntOrNull()?.coerceIn(100, 65000) ?: 400; if (f[7] == "bbr" || f[7] == "dcubic") n.cc = f[7] }
+            if (n.type == "vay") f.getOrNull(37)?.lowercase()?.takeIf { it in RTYPES }?.let { n.rtype = it }
             n.name = f[12] + " · " + DNS[n.type]
             if (n.ns.isEmpty() || f[12].isEmpty()) return null
             return n
@@ -320,7 +351,7 @@ class Node {
             val u = Uri.parse(link)
             val n = Node()
             n.type = u.host ?: return null
-            if (n.type !in DNS) return null
+            if (n.type !in TUNNELS) return null
             val rest = (u.encodedPath ?: "").trimStart('/')
             val at = rest.lastIndexOf('@')
             if (at < 0) return null
@@ -328,6 +359,9 @@ class Node {
             n.addr = dec(rest.substring(at + 1))
             fun q(k: String) = u.getQueryParameter(k) ?: ""
             n.ns = q("ns"); n.res = q("res").ifEmpty { "1.1.1.1:53" }; n.pbk = q("pubkey")
+            n.dnsMode = q("mode").ifEmpty { "udp" }; n.rtype = q("rt").ifEmpty { "txt" }
+            n.qlen = q("ql").toIntOrNull() ?: 0; n.rps = q("rps").toIntOrNull() ?: 0
+            n.keep = q("ka").toIntOrNull() ?: 400; n.cc = q("cc"); n.authMode = q("auth") == "1"; n.gso = q("gso") == "1"
             n.name = dec(u.encodedFragment)
             return if (n.ns.isEmpty()) null else n
         }

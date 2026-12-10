@@ -8,6 +8,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import java.util.UUID
 
@@ -82,23 +83,69 @@ class EditActivity : Base() {
         g("mtu")?.toIntOrNull()?.let { n.mtu = it }
         g("ns")?.let { n.ns = it }
         g("res")?.let { n.res = it.ifEmpty { "1.1.1.1:53" } }
+        g("ql")?.toIntOrNull()?.let { n.qlen = it }
+        g("rps")?.toIntOrNull()?.let { n.rps = it }
+        g("keep")?.toIntOrNull()?.let { n.keep = it }
     }
 
+    private fun title(t: String) = pane.addView(label(t, 13f, C.text, true).also { it.setPadding(dp(4), dp(14), 0, dp(5)) })
+    private fun note(t: String) = pane.addView(label(t, 12f, C.muted).also { it.setPadding(dp(4), dp(4), 0, 0) })
+
     private fun field(k: String, title: String, v: String, num: Boolean = false, hint: String = "") {
-        pane.addView(label(title, 12f, C.muted).also { it.setPadding(dp(4), dp(12), 0, dp(4)) })
+        title(title)
         val e = input(hint, v, if (num) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
         f[k] = e
         pane.addView(e)
     }
 
+    /** One box with the current choice; tap it to pick another (like a dropdown). */
     private fun choice(title: String, opts: List<Pair<String, String>>, cur: String, set: (String) -> Unit) {
-        pane.addView(label(title, 12f, C.muted).also { it.setPadding(dp(4), dp(12), 0, dp(4)) })
+        title(title)
+        val r = LinearLayout(this)
+        r.gravity = Gravity.CENTER_VERTICAL
+        r.background = press(C.card, dp(12).toFloat(), C.line, 1)
+        r.setPadding(dp(14), dp(13), dp(14), dp(13))
+        r.addView(label(opts.firstOrNull { it.first == cur }?.second ?: cur, 15f, C.text), lp(0, WRAP, 1f))
+        r.addView(label("▾", 16f, C.accent))
+        r.setOnClickListener {
+            read()
+            val names = opts.map { it.second }.toTypedArray()
+            AlertDialog.Builder(this).setTitle(title)
+                .setSingleChoiceItems(names, opts.indexOfFirst { it.first == cur }) { d, w -> d.dismiss(); set(opts[w].first); draw() }
+                .show()
+        }
+        pane.addView(r, lp(MATCH, WRAP))
+    }
+
+    /** A yes / no row with a switch. */
+    private fun toggle(title: String, sub: String, on: Boolean, set: (Boolean) -> Unit) {
+        val r = LinearLayout(this)
+        r.gravity = Gravity.CENTER_VERTICAL
+        r.setPadding(dp(4), dp(14), dp(4), dp(4))
+        val c = LinearLayout(this)
+        c.orientation = LinearLayout.VERTICAL
+        c.addView(label(title, 14f, C.text, true))
+        c.addView(label(sub, 12f, C.muted))
+        r.addView(c, lp(0, WRAP, 1f))
+        val sw = LinearLayout(this)
+        sw.gravity = if (on) Gravity.END else Gravity.START
+        sw.background = box(if (on) C.accent else C.line, dp(12).toFloat())
+        sw.setPadding(dp(3), dp(3), dp(3), dp(3))
+        sw.addView(android.view.View(this).also { it.background = box(-0x1, dp(9).toFloat()) }, lp(dp(18), dp(18)))
+        r.addView(sw, lp(dp(44), dp(24)))
+        r.setOnClickListener { read(); set(!on); draw() }
+        pane.addView(r, lp(MATCH, WRAP))
+    }
+
+    /** Quick picks under a field. */
+    private fun picks(k: String, vals: List<String>) {
         val hs = HorizontalScrollView(this)
         hs.isHorizontalScrollBarEnabled = false
         val r = LinearLayout(this)
-        for ((k, t) in opts) {
-            val c = chip(t, k == cur)
-            c.setOnClickListener { read(); set(k); draw() }
+        r.setPadding(0, dp(6), 0, 0)
+        for (v in vals) {
+            val c = chip(v, f[k]?.text?.toString() == v)
+            c.setOnClickListener { f[k]?.setText(v) }
             r.addView(c, lp(WRAP, WRAP).also { it.marginEnd = dp(6) })
         }
         hs.addView(r)
@@ -108,15 +155,16 @@ class EditActivity : Base() {
     private fun draw() {
         pane.removeAllViews()
         f.clear()
-        choice("Protocol", listOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks", "hy2" to "Hysteria2", "wg" to "WireGuard", "udp" to "UDP Custom", "dnstt" to "SSH · SlowDNS", "vay" to "SSH · VayDNS", "slip" to "SSH · Slipstream"), n.type) {
+        choice("Protocol", listOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks", "hy2" to "Hysteria2", "wg" to "WireGuard", "udp" to "UDP Custom", "dnstt" to "SSH · SlowDNS (DNSTT)", "vay" to "SSH · VayDNS", "slip" to "SSH · Slipstream", "v2dns" to "V2Ray + DNS"), n.type) {
             val def = mapOf("wg" to 51820, "udp" to 36712)
             if (n.port == (def[n.type] ?: 443)) n.port = def[it] ?: 443
             n.type = it
         }
         field("name", "Remarks", n.name, hint = "My server")
-        field("addr", "Address", n.addr, hint = "vpn.example.com")
+        if (n.type in Node.TUNNELS) { drawUdp(); return }   // DNS tunnels: no address / port, the domain is enough
+        field("addr", "Server address", n.addr, hint = "vpn.example.com")
         field("port", "Port", n.port.toString(), true)
-        if (n.type == "hy2" || n.type == "wg" || n.type == "udp" || n.type in Node.DNS) { drawUdp(); return }
+        if (n.type == "hy2" || n.type == "wg" || n.type == "udp") { drawUdp(); return }
         when (n.type) {
             "vless" -> { field("id", "UUID", n.id); field("flow", "Flow (empty or xtls-rprx-vision)", n.flow) }
             "vmess" -> { field("id", "UUID", n.id); field("method", "Security (auto, aes-128-gcm, chacha20-poly1305, none)", n.method.ifEmpty { "auto" }) }
@@ -162,11 +210,31 @@ class EditActivity : Base() {
             field("pcs", "Certificate pin SHA-256 (self-signed server)", n.pcs)
         } else if (n.type == "udp") {
             field("id", "Username:password", n.id, hint = "user:password")
-        } else if (n.type in Node.DNS) {
-            field("id", "SSH username:password", n.id, hint = "user:password")
-            field("ns", "Tunnel domain (NS)", n.ns, hint = "t.example.com")
-            if (n.type != "slip") field("pbk", "Public key", n.pbk)
+        } else if (n.type in Node.TUNNELS) {
+            field("ns", "Tunnel domain", n.ns, hint = "t.example.com")
+            note(Node.TUNNELS[n.type] + " domain (the NS record of your server)")
+            if (n.type != "slip") { field("pbk", "Public key", n.pbk, hint = "hex"); note("The server's public key (ReXUI: Settings → DNS)") }
+            if (n.type != "slip") choice("DNS transport", listOf("udp" to "UDP", "dot" to "DoT (DNS over TLS)", "doh" to "DoH (DNS over HTTPS)"), n.dnsMode) { n.dnsMode = it }
             field("res", "DNS resolver", n.res, hint = "1.1.1.1:53")
+            picks("res", if (n.dnsMode == "doh") listOf("https://cloudflare-dns.com/dns-query", "https://dns.google/dns-query") else listOf("1.1.1.1:53", "8.8.8.8:53", "9.9.9.9:53", "208.67.222.222:53"))
+            note("IP or domain (host:port)")
+            when (n.type) {
+                "vay" -> {
+                    choice("Response record type", Node.RTYPES.map { it to it.uppercase() }, n.rtype) { n.rtype = it }
+                    note("Must match the server. Try CNAME or A if TXT is blocked.")
+                    field("ql", "Query length (0 = default 101)", n.qlen.toString(), true)
+                    field("rps", "Query rate limit (q/s, 0 = unlimited)", n.rps.toString(), true)
+                }
+                "dnstt", "v2dns" -> note("Record type: TXT (dnstt uses only TXT)")
+                "slip" -> {
+                    field("keep", "Keep-alive interval (ms)", n.keep.toString(), true)
+                    choice("Congestion control", listOf("" to "Default (dcubic)", "bbr" to "BBR", "dcubic" to "DCUBIC"), n.cc) { n.cc = it }
+                    toggle("Authoritative mode", "The resolver above is your server itself (--authoritative)", n.authMode) { n.authMode = it }
+                    toggle("GSO", "Generic Segmentation Offload, faster on some phones (--gso)", n.gso) { n.gso = it }
+                }
+            }
+            if (n.type == "v2dns") { field("id", "UUID", n.id); note("The V2Ray UUID of your DNS user") }
+            else field("id", "SSH username:password", n.id, hint = "user:password")
         } else {
             field("id", "Private key", n.id)
             field("wgip", "Address (e.g. 10.66.0.2/32)", n.wgIp)
@@ -192,14 +260,14 @@ class EditActivity : Base() {
 
     private fun save() {
         read()
-        if (n.type in Node.DNS && n.addr.isEmpty()) n.addr = n.ns
+        if (n.type in Node.TUNNELS) { n.addr = n.ns; if (n.port !in 1..65535) n.port = 22 }
         if (n.addr.isEmpty()) { msg.text = "Write the server address"; return }
         if (n.port !in 1..65535) { msg.text = "Port must be 1 to 65535"; return }
-        if (n.id.isEmpty()) { msg.text = when (n.type) { "vless", "vmess" -> "Write the UUID"; "wg" -> "Write the private key"; else -> "Write the password" }; return }
+        if (n.id.isEmpty()) { msg.text = when (n.type) { "vless", "vmess", "v2dns" -> "Write the UUID"; "wg" -> "Write the private key"; else -> "Write the password" }; return }
         if (n.type == "wg" && (n.pbk.isEmpty() || n.wgIp.isEmpty())) { msg.text = "Write the address and the peer public key"; return }
         if ((n.type == "udp" || n.type in Node.DNS) && !n.id.contains(':')) { msg.text = "Write username:password"; return }
-        if (n.type in Node.DNS && n.ns.isEmpty()) { msg.text = "Write the tunnel domain"; return }
-        if ((n.type == "dnstt" || n.type == "vay") && n.pbk.isEmpty()) { msg.text = "Write the public key"; return }
+        if (n.type in Node.TUNNELS && n.ns.isEmpty()) { msg.text = "Write the tunnel domain"; return }
+        if (n.type in Node.TUNNELS && n.type != "slip" && n.pbk.isEmpty()) { msg.text = "Write the public key"; return }
         if ((n.sni != origSni && !own(n.sni, n.addr)) || (n.host != origHost && !own(n.host, n.addr))) {
             msg.text = "Host and SNI can only be your own server (" + n.addr + " or a name under the same domain)"; return
         }

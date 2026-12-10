@@ -12,10 +12,10 @@ interface Helper {
     fun stop()
 
     companion object {
-        fun needs(n: Node) = n.type == "udp" || n.type in Node.DNS
+        fun needs(n: Node) = n.type == "udp" || n.type in Node.TUNNELS
         fun of(c: android.content.Context, n: Node): Helper? = when (n.type) {
             "udp" -> UdpCustom(c, n)
-            "dnstt", "vay", "slip" -> DnsSsh(c, n)
+            "dnstt", "vay", "slip", "v2dns" -> DnsSsh(c, n)
             else -> null
         }
     }
