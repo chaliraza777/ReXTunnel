@@ -1,7 +1,10 @@
-- ＋ button in the top bar (next to ⋮) to add a config
-- Edit screen: choices are one box (tap to pick), clearer dark titles, DNS resolver quick picks
-- V2Ray + DNS (VLESS inside the dnstt tunnel, ReXUI DNS users)
-- VayDNS: DNS transport (UDP, DoT, DoH), record type (TXT, CNAME, A, AAAA…), query length, rate limit
-- SlowDNS: DNS transport (UDP, DoT, DoH)
-- Slipstream: keep-alive, congestion control (BBR / DCUBIC), authoritative mode, GSO
-- Proxy tethering: SOCKS5 and HTTP proxy on the hotspot, own ports, shows the address to type on the other device
+- Faster SSH over DNS: bigger SSH window (128 KB → 4 MB), 32 KB packets, AES-GCM first
+- Slipstream uses BBR by default
+- VayDNS: query length picker (60 / 101 / 150 / 200 / 253)
+- New icons: share, edit, delete on every config
+- New side menu (header with status) and new ⋮ menu with icons
+- Data usage on each config, and subscription usage / limit / days left (from your panel)
+- Notification: live ↓ ↑ speed, speed bar, session data, timer, Disconnect
+- Quick Settings toggle: connect / stop with the selected config
+- Long press the app icon: Connect / Stop, Ping all
+- Settings: per-app proxy (only / bypass apps), connect on start, always-on VPN, block QUIC, domain strategy, MTU, ping test URL, log level, reset data usage

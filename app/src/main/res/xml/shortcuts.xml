@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="toggle" android:enabled="true" android:icon="@drawable/ic_sc"
+        android:shortcutShortLabel="@string/sc_toggle" android:shortcutLongLabel="@string/sc_toggle_long">
+        <intent android:action="com.rex.tunnel.TOGGLE" android:targetPackage="com.rexui.tunnel" android:targetClass="com.rex.tunnel.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="ping" android:enabled="true" android:icon="@drawable/ic_sc_ping"
+        android:shortcutShortLabel="@string/sc_ping" android:shortcutLongLabel="@string/sc_ping">
+        <intent android:action="com.rex.tunnel.PING" android:targetPackage="com.rexui.tunnel" android:targetClass="com.rex.tunnel.MainActivity" />
+    </shortcut>
+</shortcuts>

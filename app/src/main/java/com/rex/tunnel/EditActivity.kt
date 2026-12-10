@@ -222,13 +222,14 @@ class EditActivity : Base() {
                 "vay" -> {
                     choice("Response record type", Node.RTYPES.map { it to it.uppercase() }, n.rtype) { n.rtype = it }
                     note("Must match the server. Try CNAME or A if TXT is blocked.")
-                    field("ql", "Query length (0 = default 101)", n.qlen.toString(), true)
+                    choice("Query length", listOf("0" to "Default (101)", "60" to "60 · strict networks", "101" to "101 · balanced", "150" to "150", "200" to "200", "253" to "253 · maximum (fastest upload)"), n.qlen.toString()) { n.qlen = it.toInt() }
+                    note("Longer queries carry more data each; lower it if the resolver drops them.")
                     field("rps", "Query rate limit (q/s, 0 = unlimited)", n.rps.toString(), true)
                 }
                 "dnstt", "v2dns" -> note("Record type: TXT (dnstt uses only TXT)")
                 "slip" -> {
                     field("keep", "Keep-alive interval (ms)", n.keep.toString(), true)
-                    choice("Congestion control", listOf("" to "Default (dcubic)", "bbr" to "BBR", "dcubic" to "DCUBIC"), n.cc) { n.cc = it }
+                    choice("Congestion control", listOf("bbr" to "BBR (fast)", "dcubic" to "DCUBIC"), n.cc) { n.cc = it }
                     toggle("Authoritative mode", "The resolver above is your server itself (--authoritative)", n.authMode) { n.authMode = it }
                     toggle("GSO", "Generic Segmentation Offload, faster on some phones (--gso)", n.gso) { n.gso = it }
                 }

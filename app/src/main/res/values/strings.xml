@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ReX Tunnel</string>
+    <string name="sc_toggle">Connect / Stop</string>
+    <string name="sc_toggle_long">Connect or stop the VPN</string>
+    <string name="sc_ping">Ping all</string>
 </resources>

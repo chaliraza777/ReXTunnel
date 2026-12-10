@@ -148,10 +148,18 @@ fun android.app.Activity.sheet(title: String, items: List<Item>) {
         val row = LinearLayout(this)
         row.gravity = Gravity.CENTER_VERTICAL
         row.background = press(C.card2, dp(12).toFloat())
-        row.setPadding(dp(14), dp(12), dp(14), dp(12))
-        val ic = label(it.icon, 16f, it.color)
-        ic.gravity = Gravity.CENTER
-        row.addView(ic, lp(dp(30), WRAP))
+        row.setPadding(dp(12), dp(10), dp(14), dp(10))
+        if (it.icon.matches(Regex("[a-z]+"))) {
+            val tint = if (it.color == C.text) C.accent else it.color
+            val ib = android.widget.FrameLayout(this)
+            ib.background = box((tint and 0x00FFFFFF) or 0x22000000, dp(10).toFloat())
+            ib.addView(Ico(this, it.icon).also { v -> v.color = tint }, android.widget.FrameLayout.LayoutParams(dp(32), dp(32)))
+            row.addView(ib, lp(dp(32), dp(32)))
+        } else {
+            val ic = label(it.icon, 16f, it.color)
+            ic.gravity = Gravity.CENTER
+            row.addView(ic, lp(dp(30), WRAP))
+        }
         row.addView(label(it.text, 15f, it.color), lp(0, WRAP, 1f).also { l -> l.marginStart = dp(8) })
         row.setOnClickListener { _ -> d.dismiss(); it.go() }
         root.addView(row, lp(MATCH, WRAP).also { l -> l.topMargin = dp(8) })

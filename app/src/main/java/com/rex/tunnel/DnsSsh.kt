@@ -40,7 +40,7 @@ class DnsSsh(private val c: Context, private val n: Node) : Helper {
             (if (n.rps > 0) listOf("-rps", n.rps.toString()) else listOf())
         else -> listOf(bin, "--tcp-listen-port", local.toString(), "--tcp-listen-host", "127.0.0.1", if (n.authMode) "--authoritative" else "--resolver", res,
             "--domain", n.ns, "--keep-alive-interval", n.keep.coerceIn(100, 65000).toString()) +
-            (if (n.cc.isNotEmpty()) listOf("--congestion-control", n.cc) else listOf()) + (if (n.gso) listOf("--gso") else listOf())
+            listOf("--congestion-control", n.cc.ifEmpty { "bbr" }) + (if (n.gso) listOf("--gso") else listOf())
     }
 
     override fun start() {
@@ -77,6 +77,9 @@ class DnsSsh(private val c: Context, private val n: Node) : Helper {
         ses.setConfig("PreferredAuthentications", "password,keyboard-interactive")
         ses.setConfig("compression.s2c", "none")
         ses.setConfig("compression.c2s", "none")
+        // fast ciphers first (AES-GCM uses the phone's AES hardware)
+        val ciph = "aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,chacha20-poly1305@openssh.com,aes256-ctr"
+        ses.setConfig("cipher.s2c", ciph); ses.setConfig("cipher.c2s", ciph)
         ses.setServerAliveInterval(20000)
         ses.setServerAliveCountMax(4)
         try { ses.connect(45000) } catch (e: Exception) { stop(); throw Exception("SSH login over " + nm + ": " + (e.message ?: "failed")) }
@@ -124,6 +127,7 @@ class DnsSsh(private val c: Context, private val n: Node) : Helper {
             if (cmd != 1) { o.write(byteArrayOf(5, 7, 0, 1, 0, 0, 0, 0, 0, 0)); o.flush(); s.close(); return }
             val ses = session ?: run { s.close(); return }
             val ch = ses.openChannel("direct-tcpip") as ChannelDirectTCPIP
+            bigWindow(ch)
             ch.setHost(host)
             ch.setPort(port)
             val ci = ch.inputStream
@@ -140,8 +144,22 @@ class DnsSsh(private val c: Context, private val n: Node) : Helper {
         } finally { try { s.close() } catch (e: Exception) { } }
     }
 
+    /**
+     * JSch opens each forwarded connection with only a 128 KB window: over a DNS tunnel (300-500 ms round trip)
+     * that caps one download at a few hundred KB/s. A 4 MB window and 32 KB packets let it go as fast as the tunnel.
+     */
+    private fun bigWindow(ch: com.jcraft.jsch.Channel) {
+        try {
+            val k = com.jcraft.jsch.Channel::class.java
+            fun call(m: String, v: Int) = k.getDeclaredMethod(m, Int::class.javaPrimitiveType).also { it.isAccessible = true }.invoke(ch, v)
+            call("setLocalWindowSizeMax", 4 shl 20)
+            call("setLocalWindowSize", 4 shl 20)
+            call("setLocalPacketSize", 0x8000)
+        } catch (e: Throwable) { }
+    }
+
     private fun pump(a: InputStream, b: OutputStream) {
-        val buf = ByteArray(16384)
+        val buf = ByteArray(65536)
         try {
             while (true) {
                 val k = a.read(buf)

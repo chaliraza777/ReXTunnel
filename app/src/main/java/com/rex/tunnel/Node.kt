@@ -41,7 +41,7 @@ class Node {
     var qlen = 0                // VayDNS: max query name length, 0 = default
     var rps = 0                 // VayDNS: queries per second, 0 = unlimited
     var keep = 400              // Slipstream: QUIC keep-alive (ms)
-    var cc = ""                 // Slipstream: congestion control (bbr | dcubic, empty = default)
+    var cc = "bbr"              // Slipstream: congestion control (bbr | dcubic); BBR is much faster over DNS
     var authMode = false        // Slipstream: --authoritative
     var gso = false             // Slipstream: --gso
 
@@ -85,7 +85,7 @@ class Node {
             if (qlen > 0) q["ql"] = qlen.toString()
             if (rps > 0) q["rps"] = rps.toString()
             if (keep != 400) q["ka"] = keep.toString()
-            if (cc.isNotEmpty()) q["cc"] = cc
+            if (cc != "bbr") q["cc"] = cc
             if (authMode) q["auth"] = "1"
             if (gso) q["gso"] = "1"
             return "rexdns://$type/$ui@${hostPart()}?" + q.entries.joinToString("&") { it.key + "=" + enc(it.value) } + "#$nm"
@@ -361,7 +361,7 @@ class Node {
             n.ns = q("ns"); n.res = q("res").ifEmpty { "1.1.1.1:53" }; n.pbk = q("pubkey")
             n.dnsMode = q("mode").ifEmpty { "udp" }; n.rtype = q("rt").ifEmpty { "txt" }
             n.qlen = q("ql").toIntOrNull() ?: 0; n.rps = q("rps").toIntOrNull() ?: 0
-            n.keep = q("ka").toIntOrNull() ?: 400; n.cc = q("cc"); n.authMode = q("auth") == "1"; n.gso = q("gso") == "1"
+            n.keep = q("ka").toIntOrNull() ?: 400; n.cc = q("cc").ifEmpty { "bbr" }; n.authMode = q("auth") == "1"; n.gso = q("gso") == "1"
             n.name = dec(u.encodedFragment)
             return if (n.ns.isEmpty()) null else n
         }

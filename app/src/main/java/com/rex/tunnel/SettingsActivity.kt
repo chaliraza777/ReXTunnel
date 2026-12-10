@@ -81,11 +81,101 @@ class SettingsActivity : Base() {
             .flatMap { i -> i.inetAddresses.toList().filterIsInstance<java.net.Inet4Address>().map { it.hostAddress ?: "" } }.filter { it.isNotEmpty() }.distinct()
     } catch (e: Exception) { listOf() }
 
+    private fun pick(k: String, d: String, t: String, opts: List<String>) = row(t, Store.str(this, k, d), null) {
+        AlertDialog.Builder(this).setTitle(t).setSingleChoiceItems(opts.toTypedArray(), opts.indexOf(Store.str(this, k, d))) { di, w -> Store.setStr(this, k, opts[w]); di.dismiss(); draw() }.show()
+    }
+
+    /** App list with search and checkboxes (apps that use the internet). */
+    private fun pickApps() {
+        toast("Loading apps…")
+        Thread {
+            val pm = packageManager
+            val all = try {
+                pm.getInstalledPackages(android.content.pm.PackageManager.GET_PERMISSIONS)
+                    .filter { it.packageName != packageName && it.requestedPermissions?.contains(android.Manifest.permission.INTERNET) == true && it.applicationInfo != null }
+                    .map { Triple(it.packageName, pm.getApplicationLabel(it.applicationInfo!!).toString(), (it.applicationInfo!!.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) }
+                    .sortedWith(compareBy({ it.third }, { it.second.lowercase() }))
+            } catch (e: Exception) { listOf() }
+            runOnUiThread { if (!isFinishing) showApps(all) }
+        }.start()
+    }
+
+    private fun showApps(all: List<Triple<String, String, Boolean>>) {
+        val chosen = Store.str(this, "apps", "").split(",").filter { it.isNotBlank() }.toMutableSet()
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(16), dp(8), dp(16), 0)
+        val q = input("Search apps")
+        box.addView(q)
+        val lv = android.widget.ListView(this)
+        var shown = all
+        val ad = object : android.widget.BaseAdapter() {
+            override fun getCount() = shown.size
+            override fun getItem(position: Int): Any = shown[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup?): View {
+                val a = shown[position]
+                val r = LinearLayout(this@SettingsActivity)
+                r.gravity = Gravity.CENTER_VERTICAL
+                r.setPadding(0, dp(6), 0, dp(6))
+                val iv = android.widget.ImageView(this@SettingsActivity)
+                try { iv.setImageDrawable(packageManager.getApplicationIcon(a.first)) } catch (e: Exception) { }
+                r.addView(iv, lp(dp(34), dp(34)))
+                val c = LinearLayout(this@SettingsActivity)
+                c.orientation = LinearLayout.VERTICAL
+                c.setPadding(dp(12), 0, dp(6), 0)
+                c.addView(label(a.second, 14f, C.text))
+                c.addView(label(a.first + if (a.third) " · system" else "", 10f, C.muted))
+                r.addView(c, lp(0, WRAP, 1f))
+                val cb = android.widget.CheckBox(this@SettingsActivity)
+                cb.isChecked = a.first in chosen
+                cb.isClickable = false
+                r.addView(cb)
+                r.setOnClickListener { if (!chosen.add(a.first)) chosen.remove(a.first); cb.isChecked = a.first in chosen }
+                return r
+            }
+        }
+        lv.adapter = ad
+        lv.divider = null
+        box.addView(lv, lp(MATCH, dp(420)))
+        q.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(e: android.text.Editable?) {
+                val t = e.toString().trim().lowercase()
+                shown = if (t.isEmpty()) all else all.filter { it.second.lowercase().contains(t) || it.first.contains(t) }
+                ad.notifyDataSetChanged()
+            }
+        })
+        AlertDialog.Builder(this).setTitle("Choose apps").setView(box)
+            .setPositiveButton("Save") { _, _ -> Store.setStr(this, "apps", chosen.joinToString(",")); toast("Reconnect to use the new app list"); draw() }
+            .setNegativeButton("Cancel", null).show()
+    }
+
     private fun draw() {
         pane.removeAllViews()
         sec("General")
+        tog("boot", false, "Connect on start", "Connect the selected config when the phone starts")
+        tog("nspeed", true, "Speed bar in notification", "Live ↓ ↑ speed, bar and session data")
+        row("Quick toggle", "Add ReX Tunnel to the quick settings panel", null) { QuickTile.askAdd(this) { toast(it) } }
+        row("Always-on VPN", "Android setting: keep the VPN on / block without VPN", null) {
+            try { startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) } catch (e: Exception) { }
+        }
+        sec("Per-app proxy")
+        val mode = Store.str(this, "apps_mode", "off")
+        val n = Store.str(this, "apps", "").split(",").count { it.isNotBlank() }
+        row("Mode", mapOf("off" to "All apps use the VPN", "only" to "Only selected apps use the VPN", "bypass" to "Selected apps skip the VPN")[mode] ?: "", null) {
+            val keys = arrayOf("off", "only", "bypass")
+            AlertDialog.Builder(this).setTitle("Per-app proxy")
+                .setSingleChoiceItems(arrayOf("Off (all apps)", "Only selected apps", "Bypass selected apps"), keys.indexOf(mode).coerceAtLeast(0)) { d, w -> Store.setStr(this, "apps_mode", keys[w]); d.dismiss(); draw() }
+                .show()
+        }
+        if (mode != "off") row("Choose apps", if (n == 0) "None selected" else "$n app(s) selected", null) { pickApps() }
+        sec("Routing")
         tog("ipv6", false, "Enable IPv6", "Your server must support IPv6")
         tog("lan", true, "Bypass LAN", "Reach your router, printer and camera directly")
+        tog("quic", false, "Block QUIC (UDP 443)", "Apps fall back to TCP: often faster on SSH / DNS tunnels")
+        pick("dstrat", "AsIs", "Domain strategy", listOf("AsIs", "IPIfNonMatch", "IPOnDemand"))
         sec("Proxy tethering (hotspot)")
         tog("share", false, "Share the VPN on the hotspot", "Other devices on your Wi-Fi hotspot use this phone's proxy")
         txt("socks", "10808", "SOCKS5 port", true)
@@ -97,6 +187,8 @@ class SettingsActivity : Base() {
             row("Note", "Reconnect the VPN after changing these. Works while the VPN is connected.", null) { }
         }
         sec("Network")
+        txt("mtu", "1500", "VPN MTU (1280–1500)", true)
+        txt("testurl", "https://www.gstatic.com/generate_204", "Ping test URL")
         row("Battery optimization", "Keep the VPN alive in the background", null) {
             try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) } catch (e: Exception) {
                 try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (x: Exception) { }
@@ -113,6 +205,15 @@ class SettingsActivity : Base() {
             txt("frag_p", "tlshello", "Fragment packets")
             txt("frag_l", "50-100", "Fragment length")
             txt("frag_i", "10-20", "Fragment interval (ms)")
+        }
+        pick("loglevel", "warning", "Log level", listOf("none", "error", "warning", "info", "debug"))
+        sec("Data")
+        val used = Store.profiles(this).sumOf { it.used }
+        row("Data used on all configs", Store.size(used), null) { }
+        row("Reset data usage", "Set every config's usage back to 0", null) {
+            AlertDialog.Builder(this).setMessage("Reset data usage of all configs?").setPositiveButton("Reset") { _, _ ->
+                val l = Store.profiles(this); l.forEach { it.used = 0 }; Store.saveProfiles(this, l); draw()
+            }.setNegativeButton("Cancel", null).show()
         }
         sec("Appearance")
         row("Theme", if (C.light) "Light" else "Dark", null) { Store.setFlag(this, "light", !C.light); recreate() }

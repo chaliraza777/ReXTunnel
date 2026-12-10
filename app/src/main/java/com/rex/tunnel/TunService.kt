@@ -56,12 +56,19 @@ class TunService : VpnService() {
         try {
             val b = Builder()
             b.setSession(n.name.ifEmpty { "ReX Tunnel" })
-            b.setMtu(1500)
+            b.setMtu(Core.mtu(this))
             b.addAddress("10.10.14.1", 30)
             b.addRoute("0.0.0.0", 0)
             if (Store.flag(this, "ipv6", false)) { b.addAddress("fd66:6:6::1", 126); b.addRoute("::", 0) }
             for (d in Core.dns(this)) try { b.addDnsServer(d) } catch (e: Exception) { }
-            b.addDisallowedApplication(packageName)   // Xray's own connections go out directly, not into the tunnel
+            // Xray's own connections go out directly, not into the tunnel. Per-app: only some apps, or all but some.
+            val mode = Store.str(this, "apps_mode", "off")
+            val apps = Store.str(this, "apps", "").split(",").map { it.trim() }.filter { it.isNotEmpty() && it != packageName }
+            if (mode == "only" && apps.isNotEmpty()) { for (a in apps) try { b.addAllowedApplication(a) } catch (e: Exception) { } }
+            else {
+                b.addDisallowedApplication(packageName)
+                if (mode == "bypass") for (a in apps) try { b.addDisallowedApplication(a) } catch (e: Exception) { }
+            }
             if (Build.VERSION.SDK_INT >= 29) b.setMetered(false)
             b.setConfigureIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             val fd = b.establish() ?: throw Exception("Android did not give a VPN interface")
@@ -80,6 +87,9 @@ class TunService : VpnService() {
             Core.go(Core.ON)
             Core.log("Connected")
             foreground("Connected · " + n.name)
+            profId = p?.id ?: ""
+            QuickTile.refresh(this)
+            meter()
             val ms = Core.tunnelPing(this)
             Core.log(if (ms > 0) "Ping $ms ms" else "Ping test failed (the server may still work)")
             if (Helper.needs(n)) watch(n, fd)
@@ -131,8 +141,55 @@ class TunService : VpnService() {
         }.start()
     }
 
+    private var profId = ""
+    private var baseRx = 0L
+    private var baseTx = 0L
+    private var savedBytes = 0L
+
+    /** Every second: speed and data of this session (this app's traffic = the tunnel's traffic to the server). */
+    private fun meter() {
+        val uid = android.os.Process.myUid()
+        baseRx = android.net.TrafficStats.getUidRxBytes(uid); baseTx = android.net.TrafficStats.getUidTxBytes(uid)
+        savedBytes = 0; Core.sessRx = 0; Core.sessTx = 0
+        Thread {
+            var lr = baseRx; var lt = baseTx; var k = 0
+            while (on) {
+                Thread.sleep(1000)
+                if (!on) break
+                val r = android.net.TrafficStats.getUidRxBytes(uid); val t = android.net.TrafficStats.getUidTxBytes(uid)
+                Core.rxSpeed = (r - lr).coerceAtLeast(0); Core.txSpeed = (t - lt).coerceAtLeast(0)
+                Core.sessRx = (r - baseRx).coerceAtLeast(0); Core.sessTx = (t - baseTx).coerceAtLeast(0)
+                lr = r; lt = t
+                if (Core.state == Core.ON) notifySpeed()
+                if (++k % 30 == 0) saveUsage()
+            }
+        }.start()
+    }
+
+    @Synchronized private fun saveUsage() {
+        if (profId.isEmpty()) return
+        val total = Core.sessRx + Core.sessTx
+        Store.addUsed(this, profId, total - savedBytes)
+        savedBytes = total
+    }
+
+    private var peak = 1L
+    private fun notifySpeed() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val dn = Core.rxSpeed; val up = Core.txSpeed
+        val sp = maxOf(dn, up); if (sp > peak) peak = sp
+        val text = "↓ " + Store.size(dn) + "/s   ↑ " + Store.size(up) + "/s"
+        val sub = "Session " + Store.size(Core.sessRx + Core.sessTx) + "  (↓ " + Store.size(Core.sessRx) + " · ↑ " + Store.size(Core.sessTx) + ")"
+        val b = builder(Core.name.ifEmpty { "ReX Tunnel" }, text)
+        b.setStyle(Notification.BigTextStyle().bigText(text + "\n" + sub)).setSubText(sub)
+        if (Store.flag(this, "nspeed", true)) b.setProgress(100, ((sp * 100) / peak).toInt().coerceIn(0, 100), false)
+        nm.notify(1, b.build())
+    }
+
     private fun shutdown(why: String?) {
+        if (on) { saveUsage(); profId = "" }
         on = false
+        Core.rxSpeed = 0; Core.txSpeed = 0
         try { helper?.stop() } catch (e: Throwable) { }
         helper = null
         synchronized(stopper) {
@@ -143,17 +200,24 @@ class TunService : VpnService() {
         }
         if (Core.state != Core.OFF) { Core.go(Core.OFF); if (why != null) Core.log(why) }
         try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (e: Throwable) { }
+        QuickTile.refresh(this)
         stopSelf()
     }
 
-    private fun foreground(text: String) {
+    private fun builder(title: String, text: String): Notification.Builder {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel(CH, "VPN", NotificationManager.IMPORTANCE_LOW))
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel(CH, "VPN", NotificationManager.IMPORTANCE_LOW).also { it.setShowBadge(false) })
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, TunService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         val nb = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CH) else @Suppress("DEPRECATION") Notification.Builder(this)
-        val n = nb.setSmallIcon(R.drawable.ic_stat).setContentTitle("ReX Tunnel").setContentText(text).setContentIntent(open).setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Disconnect", stop).build()).build()
+        nb.setSmallIcon(R.drawable.ic_stat).setContentTitle(title).setContentText(text).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+            .setShowWhen(Core.state == Core.ON).setWhen(Core.since).setUsesChronometer(Core.state == Core.ON).setColor(0xFF8B7CF8.toInt())
+            .addAction(Notification.Action.Builder(null, "Disconnect", stop).build())
+        return nb
+    }
+
+    private fun foreground(text: String) {
+        val n = builder("ReX Tunnel", text).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(1, n)
     }
 }

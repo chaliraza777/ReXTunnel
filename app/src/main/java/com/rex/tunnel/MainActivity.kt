@@ -35,6 +35,11 @@ import java.util.concurrent.Executors
 
 /** Configs (with subscription tabs) on the first page, the log on the second (swipe), play / stop at the bottom. */
 class MainActivity : Base() {
+    companion object {
+        const val CONNECT = "com.rex.tunnel.CONNECT"
+        const val TOGGLE = "com.rex.tunnel.TOGGLE"
+        const val PING = "com.rex.tunnel.PING"
+    }
     private val pool = Executors.newFixedThreadPool(6)
     private var list = listOf<Profile>()
     private lateinit var tabs: LinearLayout
@@ -82,6 +87,9 @@ class MainActivity : Base() {
         tabs.setPadding(dp(12), dp(6), dp(12), dp(6))
         hs.addView(tabs)
         root.addView(hs)
+        subCard = LinearLayout(this)
+        subCard.orientation = LinearLayout.VERTICAL
+        root.addView(subCard, lp(MATCH, WRAP).also { it.setMargins(dp(14), 0, dp(14), dp(6)) })
 
         // page dots
         val dr = LinearLayout(this)
@@ -118,8 +126,8 @@ class MainActivity : Base() {
         lb.gravity = Gravity.CENTER_VERTICAL
         lb.setPadding(dp(16), 0, dp(8), dp(4))
         lb.addView(label("Logs", 15f, C.text, true), lp(0, WRAP, 1f))
-        lb.addView(icon("⧉") { copyText(synchronized(Core.logs) { Core.logs.joinToString("\n") }) })
-        lb.addView(icon("🗑") { synchronized(Core.logs) { Core.logs.clear() }; Core.changed() })
+        lb.addView(rowIco("paste", C.accent) { copyText(synchronized(Core.logs) { Core.logs.joinToString("\n") }) })
+        lb.addView(rowIco("trash", C.red) { synchronized(Core.logs) { Core.logs.clear() }; Core.changed() })
         p2.addView(lb)
         logList = ListView(this)
         logList.adapter = logAd
@@ -170,6 +178,7 @@ class MainActivity : Base() {
     }
 
     private var pager: ViewPager2? = null
+    private lateinit var subCard: LinearLayout
     private lateinit var swipe: androidx.swiperefreshlayout.widget.SwipeRefreshLayout
     private var drawerView: FrameLayout? = null
     private val errs = HashMap<String, String>()
@@ -188,29 +197,46 @@ class MainActivity : Base() {
         if (g != null) update(g) else { pingAll(); swipe.isRefreshing = false }
     }
 
-    /** NetMod-style menu from the top right: plain rows, no boxes. */
+    /** A menu row: line icon + text (used by the ⋮ menu and the side menu). */
+    private fun menuRow(kind: String, t: String, sub: String = "", tint: Int = C.accent, go: () -> Unit): View {
+        val r = LinearLayout(this)
+        r.gravity = Gravity.CENTER_VERTICAL
+        r.setPadding(dp(14), dp(10), dp(18), dp(10))
+        r.background = press(0x00000000, dp(10).toFloat())
+        val ib = FrameLayout(this)
+        ib.background = box((tint and 0x00FFFFFF) or 0x22000000, dp(10).toFloat())
+        val ic = Ico(this, kind); ic.color = tint
+        ib.addView(ic, FrameLayout.LayoutParams(dp(34), dp(34)))
+        r.addView(ib, lp(dp(34), dp(34)))
+        val c = LinearLayout(this)
+        c.orientation = LinearLayout.VERTICAL
+        c.setPadding(dp(14), 0, 0, 0)
+        c.addView(label(t, 15f, C.text))
+        if (sub.isNotEmpty()) c.addView(label(sub, 11f, C.muted))
+        r.addView(c, lp(0, WRAP, 1f))
+        r.setOnClickListener { go() }
+        return r
+    }
+
+    /** ⋮ menu (top right): rounded card with icons. */
     private fun moreMenu(anchor: View) {
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.background = box(C.card, dp(10).toFloat(), C.line, 1)
-        col.elevation = dp(10).toFloat()
-        col.setPadding(0, dp(6), 0, dp(6))
-        val pw = android.widget.PopupWindow(col, dp(230), WRAP, true)
-        fun add(t: String, go: () -> Unit) {
-            val r = label(t, 15f, C.text)
-            r.setPadding(dp(18), dp(12), dp(18), dp(12))
-            r.background = press(C.card, 0f)
-            r.setOnClickListener { pw.dismiss(); go() }
-            col.addView(r, lp(MATCH, WRAP))
-        }
+        col.background = box(C.card, dp(16).toFloat(), C.line, 1)
+        col.elevation = dp(12).toFloat()
+        col.setPadding(dp(6), dp(6), dp(6), dp(6))
+        val pw = android.widget.PopupWindow(col, dp(250), WRAP, true)
+        fun add(k: String, t: String, tint: Int = C.accent, go: () -> Unit) = col.addView(menuRow(k, t, "", tint) { pw.dismiss(); go() }, lp(MATCH, WRAP))
         val g = Store.groups(this).firstOrNull { it.id == Store.tab && it.id != "default" }
-        add("Ping all") { pingAll() }
-        add("Sort by ping") { sortByPing() }
-        if (g != null) add("Update subscription") { update(g) }
-        add("Add subscription") { addSub() }
-        add("Delete configs that failed") { deleteFailed() }
+        add("bolt", "Ping all", C.green) { pingAll() }
+        add("sort", "Sort by ping") { sortByPing() }
+        if (g != null) add("refresh", "Update subscription") { update(g) }
+        add("link", "Add subscription") { addSub() }
+        add("trash", "Delete configs that failed", C.red) { deleteFailed() }
         pw.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
-        pw.showAsDropDown(anchor, -dp(190), 0)
+        pw.elevation = dp(12).toFloat()
+        pw.animationStyle = android.R.style.Animation_Dialog
+        pw.showAsDropDown(anchor, -dp(206), -dp(4))
     }
 
     private fun sortByPing() {
@@ -229,52 +255,100 @@ class MainActivity : Base() {
         }.setNegativeButton("Cancel", null).show()
     }
 
-    /** NetMod-style side menu from the left. */
+    /** Side menu from the left: header card (status + selected config), then rows with icons. */
+    private var drawerHead: LinearLayout? = null
     private fun buildDrawer(frame: FrameLayout): FrameLayout {
         val over = FrameLayout(this)
-        over.setBackgroundColor(0x88000000.toInt())
+        over.setBackgroundColor(0x99000000.toInt())
         over.visibility = View.GONE
         over.setOnClickListener { drawer(false) }
         val panel = LinearLayout(this)
         panel.orientation = LinearLayout.VERTICAL
-        panel.setBackgroundColor(C.card)
+        val pbg = android.graphics.drawable.GradientDrawable().also { it.setColor(C.bg); val r = dp(22).toFloat(); it.cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f) }
+        panel.background = pbg
         panel.isClickable = true
-        panel.setPadding(0, dp(36), 0, dp(20))
+        panel.elevation = dp(16).toFloat()
+        panel.setPadding(dp(12), dp(34), dp(12), dp(16))
         val v = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "" }
-        panel.addView(label("ReX Tunnel", 22f, C.text, true).also { it.setPadding(dp(22), 0, 0, 0) })
-        panel.addView(label("v$v · for your own servers", 12f, C.muted).also { it.setPadding(dp(22), dp(2), 0, dp(16)) })
-        panel.addView(View(this).also { it.setBackgroundColor(C.line) }, lp(MATCH, 1))
-        fun item(t: String, go: () -> Unit) {
-            val r = label(t, 15f, C.text)
-            r.setPadding(dp(22), dp(15), dp(22), dp(15))
-            r.background = press(C.card, 0f)
-            r.setOnClickListener { drawer(false); go() }
-            panel.addView(r, lp(MATCH, WRAP))
-        }
-        item("Settings") { startActivity(Intent(this, SettingsActivity::class.java)) }
-        item("Add subscription") { addSub() }
-        item("What's my IP?") { myIp() }
-        item("Logs") { pager?.setCurrentItem(1, true) }
-        item("About") {
+
+        // header
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.VERTICAL
+        head.background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR, intArrayOf(C.deep, C.accent)).also { it.cornerRadius = dp(18).toFloat() }
+        head.setPadding(dp(16), dp(16), dp(16), dp(16))
+        val hr = LinearLayout(this)
+        hr.gravity = Gravity.CENTER_VERTICAL
+        val logo = ImageView(this)
+        logo.setImageResource(R.drawable.logo)
+        logo.background = box(0x33FFFFFF, dp(14).toFloat())
+        logo.setPadding(dp(6), dp(6), dp(6), dp(6))
+        hr.addView(logo, lp(dp(46), dp(46)))
+        val tc = LinearLayout(this)
+        tc.orientation = LinearLayout.VERTICAL
+        tc.setPadding(dp(12), 0, 0, 0)
+        tc.addView(label("ReX Tunnel", 19f, C.onAccent, true))
+        tc.addView(label("v$v", 12f, 0xCCFFFFFF.toInt()))
+        hr.addView(tc, lp(0, WRAP, 1f))
+        head.addView(hr)
+        val st = LinearLayout(this)
+        st.orientation = LinearLayout.VERTICAL
+        st.background = box(0x26FFFFFF, dp(12).toFloat())
+        st.setPadding(dp(12), dp(9), dp(12), dp(9))
+        head.addView(st, lp(MATCH, WRAP).also { it.topMargin = dp(14) })
+        drawerHead = st
+        panel.addView(head, lp(MATCH, WRAP))
+
+        val items = LinearLayout(this)
+        items.orientation = LinearLayout.VERTICAL
+        items.setPadding(0, dp(10), 0, 0)
+        fun item(k: String, t: String, sub: String = "", tint: Int = C.accent, go: () -> Unit) = items.addView(menuRow(k, t, sub, tint) { drawer(false); go() }, lp(MATCH, WRAP))
+        fun sec(t: String) = items.addView(label(t.uppercase(), 11f, C.muted, true).also { it.setPadding(dp(16), dp(12), 0, dp(4)); it.letterSpacing = 0.08f })
+        sec("Configs")
+        item("plus", "Add config") { addMenu() }
+        item("link", "Add subscription") { addSub() }
+        item("bolt", "Ping all", "Real delay through each config", C.green) { pingAll() }
+        sec("Tools")
+        item("globe", "What's my IP?", "IP, country and ISP") { myIp() }
+        item("tile", "Add quick toggle", "Connect from the quick panel") { QuickTile.askAdd(this) { toast(it) } }
+        item("log", "Logs") { pager?.setCurrentItem(1, true) }
+        sec("App")
+        item("gear", "Settings") { startActivity(Intent(this, SettingsActivity::class.java)) }
+        item("info", "About") {
             AlertDialog.Builder(this).setTitle("ReX Tunnel $v")
                 .setMessage("A simple VPN client for your own servers (ReXUI and any V2Ray panel).\nOpen source: github.com/chaliraza777/ReXTunnel")
                 .setPositiveButton("OK", null).show()
         }
-        over.addView(panel, FrameLayout.LayoutParams(dp(280), MATCH, Gravity.START))
+        val sv = android.widget.ScrollView(this)
+        sv.isVerticalScrollBarEnabled = false
+        sv.addView(items)
+        panel.addView(sv, lp(MATCH, 0, 1f))
+        panel.addView(label("For your own servers only", 11f, C.muted).also { it.gravity = Gravity.CENTER; it.setPadding(0, dp(8), 0, 0) }, lp(MATCH, WRAP))
+        over.addView(panel, FrameLayout.LayoutParams(dp(300), MATCH, Gravity.START))
         frame.addView(over, FrameLayout.LayoutParams(MATCH, MATCH))
         return over
+    }
+
+    private fun drawHead() {
+        val st = drawerHead ?: return
+        st.removeAllViews()
+        val n = Store.selected(this)?.node
+        val (t, col) = when (Core.state) { Core.ON -> "● Connected" to 0xFF7CF5BE.toInt(); Core.CONNECTING -> "● Connecting…" to 0xFFFFD98A.toInt(); else -> "○ Not connected" to C.onAccent }
+        st.addView(label(t, 13f, col, true))
+        st.addView(label(n?.name?.ifEmpty { "No name" } ?: "No config selected", 13f, C.onAccent).also { it.maxLines = 1; it.ellipsize = TextUtils.TruncateAt.END })
+        if (n != null) st.addView(label(n.label + (if (Core.state == Core.ON) "  ·  " + Store.size(Core.sessRx + Core.sessTx) else ""), 11f, 0xCCFFFFFF.toInt()))
     }
 
     private fun drawer(open: Boolean) {
         val o = drawerView ?: return
         val panel = o.getChildAt(0)
         if (open) {
+            drawHead()
             o.visibility = View.VISIBLE
-            panel.translationX = -dp(280).toFloat()
+            panel.translationX = -dp(300).toFloat()
             panel.animate().translationX(0f).setDuration(180).start()
             o.alpha = 0f; o.animate().alpha(1f).setDuration(180).start()
         } else {
-            panel.animate().translationX(-dp(280).toFloat()).setDuration(160).start()
+            panel.animate().translationX(-dp(300).toFloat()).setDuration(160).start()
             o.animate().alpha(0f).setDuration(160).withEndAction { o.visibility = View.GONE }.start()
         }
     }
@@ -293,6 +367,11 @@ class MainActivity : Base() {
 
     /** Links shared to the app (or opened from a browser). */
     private fun handleIntent(i: Intent?) {
+        when (i?.action) {
+            CONNECT -> { if (Core.state == Core.OFF) toggle(); return }
+            TOGGLE -> { toggle(); return }
+            PING -> { ui.postDelayed({ pingAll() }, 300); return }
+        }
         val t = i?.getStringExtra(Intent.EXTRA_TEXT) ?: i?.dataString ?: return
         if (t.contains("://")) importText(t)
     }
@@ -329,6 +408,7 @@ class MainActivity : Base() {
             c.setOnLongClickListener { groupMenu(g); true }
             tabs.addView(c, lp(WRAP, WRAP).also { it.marginEnd = dp(6) })
         }
+        drawSubCard(groups.firstOrNull { it.id == Store.tab })
         list = Store.profiles(this).filter { it.group == Store.tab }
         empty.text = if (list.isEmpty()) (if (Store.tab == "default") "No configs yet.\n\nCopy a link (vless, vmess, trojan, ss, hysteria2, wireguard, UDP Custom) or a WireGuard file and tap 📋,\nscan a QR (▦), or add a subscription with ＋." else "This subscription is empty. Long press its tab to update it.") else ""
         empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
@@ -342,6 +422,7 @@ class MainActivity : Base() {
         if (Core.state == Core.OFF) status.text = "Not connected" + (Store.selected(this)?.node?.let { " · " + it.name } ?: "")
         else if (Core.state == Core.CONNECTING) status.text = "Connecting · " + Core.name
         ad.notifyDataSetChanged()
+        if (drawerView?.visibility == View.VISIBLE) drawHead()
     }
 
     private val tick = object : Runnable {
@@ -351,7 +432,7 @@ class MainActivity : Base() {
                 val s = (System.currentTimeMillis() - Core.since) / 1000
                 val t = String.format("%02d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
                 val sp = if (lastRx >= 0) "   ↓ " + speed((rx - lastRx).toDouble()) + "   ↑ " + speed((tx - lastTx).toDouble()) else ""
-                status.text = "● Connected · $t$sp"
+                status.text = "● Connected · $t$sp   · " + Store.size(Core.sessRx + Core.sessTx)
                 status.setTextColor(C.green)
                 lastRx = rx; lastTx = tx
             } else { lastRx = -1; status.setTextColor(C.muted) }
@@ -405,20 +486,20 @@ class MainActivity : Base() {
 
     private fun addMenu() {
         sheet("Add config", listOf(
-            Item("🔗", "Add subscription") { addSub() },
-            Item("📋", "Import from clipboard") { importClipboard() },
-            Item("▦", "Scan QR code") { scanQr() },
-            Item("＋", "VLESS (manual)", C.accent) { manual("vless") },
-            Item("＋", "VMess (manual)", C.accent) { manual("vmess") },
-            Item("＋", "Trojan (manual)", C.accent) { manual("trojan") },
-            Item("＋", "Shadowsocks (manual)", C.accent) { manual("ss") },
-            Item("＋", "Hysteria2 (manual)", C.accent) { manual("hy2") },
-            Item("＋", "WireGuard (manual)", C.accent) { manual("wg") },
-            Item("＋", "UDP Custom (manual)", C.accent) { manual("udp") },
-            Item("＋", "SSH · SlowDNS (manual)", C.accent) { manual("dnstt") },
-            Item("＋", "SSH · VayDNS (manual)", C.accent) { manual("vay") },
-            Item("＋", "SSH · Slipstream (manual)", C.accent) { manual("slip") },
-            Item("＋", "V2Ray + DNS (manual)", C.accent) { manual("v2dns") },
+            Item("link", "Add subscription") { addSub() },
+            Item("paste", "Import from clipboard") { importClipboard() },
+            Item("qr", "Scan QR code") { scanQr() },
+            Item("plus", "VLESS (manual)", C.accent) { manual("vless") },
+            Item("plus", "VMess (manual)", C.accent) { manual("vmess") },
+            Item("plus", "Trojan (manual)", C.accent) { manual("trojan") },
+            Item("plus", "Shadowsocks (manual)", C.accent) { manual("ss") },
+            Item("plus", "Hysteria2 (manual)", C.accent) { manual("hy2") },
+            Item("plus", "WireGuard (manual)", C.accent) { manual("wg") },
+            Item("plus", "UDP Custom (manual)", C.accent) { manual("udp") },
+            Item("plus", "SSH · SlowDNS (manual)", C.accent) { manual("dnstt") },
+            Item("plus", "SSH · VayDNS (manual)", C.accent) { manual("vay") },
+            Item("plus", "SSH · Slipstream (manual)", C.accent) { manual("slip") },
+            Item("plus", "V2Ray + DNS (manual)", C.accent) { manual("v2dns") },
         ))
     }
 
@@ -458,6 +539,9 @@ class MainActivity : Base() {
                     val gs = Store.groups(this); gs.firstOrNull { it.id == g.id }?.pin = r.second; Store.saveGroups(this, gs)
                     Core.log("Saved the panel certificate of " + g.name)
                 }
+                Core.subInfo?.let { u ->
+                    val gs = Store.groups(this); gs.firstOrNull { it.id == g.id }?.let { x -> x.up = u[0]; x.down = u[1]; x.total = u[2]; x.expire = u[3] }; Store.saveGroups(this, gs)
+                }
                 val l = Store.profiles(this).filter { it.group != g.id }.toMutableList()
                 Store.saveProfiles(this, l)
                 Store.add(this, g.id, nodes)
@@ -471,15 +555,15 @@ class MainActivity : Base() {
     private fun groupMenu(g: Group) {
         if (g.id == "default") return
         sheet(g.name, listOf(
-            Item("↻", "Update") { update(g) },
-            Item("✎", "Rename") {
+            Item("refresh", "Update") { update(g) },
+            Item("edit", "Rename") {
                 val e = input("Name", g.name)
                 AlertDialog.Builder(this).setTitle("Rename").setView(e.also { it.setPadding(dp(14), dp(11), dp(14), dp(11)) })
                     .setPositiveButton("Save") { _, _ -> val gs = Store.groups(this); gs.firstOrNull { it.id == g.id }?.name = e.text.toString().trim().ifEmpty { g.name }; Store.saveGroups(this, gs); reload() }
                     .setNegativeButton("Cancel", null).show()
             },
-            Item("⧉", "Copy link") { copyText(g.url) },
-            Item("🗑", "Delete", C.red) {
+            Item("paste", "Copy link") { copyText(g.url) },
+            Item("trash", "Delete", C.red) {
                 AlertDialog.Builder(this).setMessage("Delete " + g.name + " and its configs?").setPositiveButton("Delete") { _, _ ->
                     Store.saveGroups(this, Store.groups(this).filter { it.id != g.id })
                     Store.saveProfiles(this, Store.profiles(this).filter { it.group != g.id })
@@ -518,9 +602,9 @@ class MainActivity : Base() {
     private fun share(p: Profile) {
         val link = p.node?.toLink() ?: p.link
         sheet(p.node?.name ?: "", listOf(
-            Item("⧉", "Copy link") { copyText(link) },
-            Item("▦", "Show QR") { showQr(link) },
-            Item("↗", "Share") { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null)) },
+            Item("paste", "Copy link") { copyText(link) },
+            Item("qr", "Show QR") { showQr(link) },
+            Item("share", "Share") { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null)) },
         ))
     }
 
@@ -545,6 +629,51 @@ class MainActivity : Base() {
             } catch (e: Exception) { "Could not check: " + (e.message ?: "") }
             runOnUiThread { if (!isFinishing) AlertDialog.Builder(this).setTitle("Your IP").setMessage(t).setPositiveButton("OK", null).show() }
         }
+    }
+
+    private fun rowIco(kind: String, color: Int, go: () -> Unit): View {
+        val v = Ico(this, kind)
+        v.color = color
+        v.background = press(0x00000000, dp(18).toFloat())
+        v.setOnClickListener { go() }
+        v.layoutParams = lp(dp(38), dp(40))
+        return v
+    }
+
+    /** Subscription usage (from the panel's Subscription-Userinfo): used / limit, bar, days left. */
+    private fun drawSubCard(g: Group?) {
+        subCard.removeAllViews()
+        if (g == null || g.id == "default") { subCard.visibility = View.GONE; return }
+        val cfgUsed = Store.profiles(this).filter { it.group == g.id }.sumOf { it.used }
+        val panelUsed = g.up + g.down
+        if (panelUsed == 0L && g.total == 0L && g.expire == 0L && cfgUsed == 0L) { subCard.visibility = View.GONE; return }
+        subCard.visibility = View.VISIBLE
+        subCard.background = box(C.card, dp(12).toFloat(), C.line, 1)
+        subCard.setPadding(dp(14), dp(10), dp(14), dp(10))
+        val top = LinearLayout(this)
+        top.gravity = Gravity.CENTER_VERTICAL
+        val used = if (panelUsed > 0 || g.total > 0) panelUsed else cfgUsed
+        top.addView(label(Store.size(used) + (if (g.total > 0) "  /  " + Store.size(g.total) else "  used"), 14f, C.text, true), lp(0, WRAP, 1f))
+        if (g.expire > 0) {
+            val days = (g.expire * 1000 - System.currentTimeMillis()) / 86_400_000L
+            top.addView(pill(if (days < 0) "expired" else if (days == 0L) "ends today" else "$days days left", if (days < 3) C.red else if (days < 7) C.amber else C.green))
+        } else if (g.total == 0L && panelUsed > 0) top.addView(pill("unlimited", C.green))
+        subCard.addView(top)
+        if (g.total > 0) {
+            val f = (used.toDouble() / g.total).coerceIn(0.0, 1.0)
+            val track = FrameLayout(this)
+            track.background = box(C.line, dp(3).toFloat())
+            val fill = View(this)
+            fill.background = box(if (f > 0.9) C.red else if (f > 0.7) C.amber else C.accent, dp(3).toFloat())
+            track.addView(fill, FrameLayout.LayoutParams(0, MATCH))
+            track.post { fill.layoutParams = FrameLayout.LayoutParams((track.width * f).toInt().coerceAtLeast(dp(4)), MATCH) }
+            subCard.addView(track, lp(MATCH, dp(6)).also { it.topMargin = dp(8) })
+        }
+        val det = mutableListOf<String>()
+        if (panelUsed > 0) det.add("↓ " + Store.size(g.down) + "  ↑ " + Store.size(g.up))
+        if (g.total > 0) det.add(Store.size((g.total - used).coerceAtLeast(0)) + " left")
+        if (cfgUsed > 0) det.add("this phone " + Store.size(cfgUsed))
+        if (det.isNotEmpty()) subCard.addView(label(det.joinToString("   ·   "), 11f, C.muted).also { it.setPadding(0, dp(6), 0, 0) })
     }
 
     // ---- rows ----
@@ -579,11 +708,13 @@ class MainActivity : Base() {
             else if (p.ping > 0) r3.addView(pill("${p.ping} ms", C.green), lp(WRAP, WRAP).also { it.marginStart = dp(8) })
             else if (why != null) r3.addView(pill(why, C.red), lp(WRAP, WRAP).also { it.marginStart = dp(8) })
             else if (p.ping == 0) r3.addView(pill("timeout", C.amber), lp(WRAP, WRAP).also { it.marginStart = dp(8) })
+            val used = p.used + (if (sel && Core.state == Core.ON) Core.sessRx + Core.sessTx else 0)
+            if (used > 0) r3.addView(pill("⇅ " + Store.size(used), C.muted), lp(WRAP, WRAP).also { it.marginStart = dp(6) })
             col.addView(r3)
             card.addView(col, lp(0, WRAP, 1f))
-            card.addView(icon("↗") { share(p) })
-            card.addView(icon("✎") { startActivity(Intent(c, EditActivity::class.java).putExtra("id", p.id)) })
-            card.addView(icon("🗑") {
+            card.addView(rowIco("share", C.accent) { share(p) })
+            card.addView(rowIco("edit", C.accent) { startActivity(Intent(c, EditActivity::class.java).putExtra("id", p.id)) })
+            card.addView(rowIco("trash", C.red) {
                 AlertDialog.Builder(c).setMessage("Delete " + (n?.name ?: "this config") + "?").setPositiveButton("Delete") { _, _ ->
                     Store.saveProfiles(c, Store.profiles(c).filter { it.id != p.id }); reload()
                 }.setNegativeButton("Cancel", null).show()

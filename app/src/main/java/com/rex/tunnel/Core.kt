@@ -40,13 +40,22 @@ object Core {
     fun go(s: Int) { state = s; if (s == ON) since = System.currentTimeMillis(); changed() }
 
     // ---- settings ----
+    fun mtu(c: Context) = (Store.str(c, "mtu", "1500").toIntOrNull() ?: 1500).coerceIn(1280, 9000)
+    fun testUrl(c: Context) = Store.str(c, "testurl", "https://www.gstatic.com/generate_204")
+
+    // live traffic of this connection (set by the VPN service every second)
+    @Volatile var rxSpeed = 0L
+    @Volatile var txSpeed = 0L
+    @Volatile var sessRx = 0L
+    @Volatile var sessTx = 0L
+
     fun dns(c: Context) = listOf(Store.str(c, "dns1", "1.1.1.1"), Store.str(c, "dns2", "1.0.0.1")).filter { it.isNotBlank() }
 
     /** Full Xray config. tun = with the TUN inbound (VPN), else outbounds only (ping test). */
     fun config(c: Context, n: Node, tun: Boolean, localPort: Int = 0): String {
         val frag = Store.flag(c, "frag", false)
         val o = JSONObject()
-        o.put("log", JSONObject().put("loglevel", "warning"))
+        o.put("log", JSONObject().put("loglevel", Store.str(c, "loglevel", "warning")))
         o.put("stats", JSONObject())
         o.put("policy", JSONObject()
             .put("levels", JSONObject().put("8", JSONObject().put("handshake", 4).put("connIdle", 300).put("uplinkOnly", 1).put("downlinkOnly", 1)))
@@ -55,7 +64,7 @@ object Core {
         val ins = JSONArray()
         if (tun) {
             ins.put(JSONObject().put("tag", "tun").put("protocol", "tun")
-                .put("settings", JSONObject().put("name", "xray0").put("MTU", 1500).put("userLevel", 8)).put("sniffing", sniff))
+                .put("settings", JSONObject().put("name", "xray0").put("MTU", mtu(c)).put("userLevel", 8)).put("sniffing", sniff))
             val share = Store.flag(c, "share", false)
             ins.put(JSONObject().put("tag", "socks").put("listen", if (share) "0.0.0.0" else "127.0.0.1")
                 .put("port", Store.str(c, "socks", "10808").toIntOrNull() ?: 10808).put("protocol", "socks")
@@ -91,9 +100,10 @@ object Core {
         val ds = if (tcpOnly) dns(c).map { "tcp://$it" } else dns(c)   // SSH carries TCP only: DNS over TCP
         o.put("dns", JSONObject().put("servers", JSONArray(ds)).put("queryStrategy", if (Store.flag(c, "ipv6", false)) "UseIP" else "UseIPv4"))
         if (tcpOnly) rules.put(JSONObject().put("type", "field").put("network", "udp").put("port", "53").put("outboundTag", "dns-out"))
+        if (Store.flag(c, "quic", false)) rules.put(JSONObject().put("type", "field").put("network", "udp").put("port", "443").put("outboundTag", "block"))
         if (Store.flag(c, "lan", true)) rules.put(JSONObject().put("type", "field").put("outboundTag", "direct")
             .put("ip", JSONArray(listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "fc00::/7", "fe80::/10"))))
-        o.put("routing", JSONObject().put("domainStrategy", "AsIs").put("rules", rules))
+        o.put("routing", JSONObject().put("domainStrategy", Store.str(c, "dstrat", "AsIs")).put("rules", rules))
         return o.toString()
     }
 
@@ -130,7 +140,7 @@ object Core {
         if (Helper.needs(n)) return -1 to "connect to test"
         return try {
             env(c)
-            val ms = libv2ray.Libv2ray.measureOutboundDelay(config(c, n, false), "https://www.gstatic.com/generate_204").toInt()
+            val ms = libv2ray.Libv2ray.measureOutboundDelay(config(c, n, false), testUrl(c)).toInt()
             ms to (if (ms > 0) "" else "timeout")
         } catch (e: Throwable) {
             val m = e.message ?: e.javaClass.simpleName
@@ -153,7 +163,7 @@ object Core {
         var best = -1
         for (k in 0..1) {
             val t0 = System.nanoTime()
-            val h = java.net.URL("https://www.gstatic.com/generate_204").openConnection(px) as HttpURLConnection
+            val h = java.net.URL(testUrl(c)).openConnection(px) as HttpURLConnection
             h.connectTimeout = 8000; h.readTimeout = 8000
             h.responseCode
             h.disconnect()
@@ -164,7 +174,11 @@ object Core {
     } catch (e: Throwable) { -1 }
 
     /** Download a subscription and read its links. A self-signed panel certificate is trusted on first use and pinned. */
+    /** upload, download, total, expire from the last subscription fetch (null if the server did not send them). */
+    @Volatile var subInfo: LongArray? = null
+
     fun fetchSub(url: String, pin: String): Pair<List<Node>, String> {
+        subInfo = null
         fun get(tm: javax.net.ssl.X509TrustManager?): String {
             val c = URL(url).openConnection() as HttpURLConnection
             if (tm != null && c is javax.net.ssl.HttpsURLConnection) {
@@ -178,6 +192,10 @@ object Core {
             c.setRequestProperty("User-Agent", "ReXTunnel")
             try {
                 if (c.responseCode != 200) throw Exception("HTTP " + c.responseCode)
+                subInfo = c.getHeaderField("Subscription-Userinfo")?.let { h ->
+                    val m = h.split(";").mapNotNull { kv -> kv.split("=", limit = 2).takeIf { it.size == 2 }?.let { it[0].trim().lowercase() to (it[1].trim().toDoubleOrNull()?.toLong() ?: 0L) } }.toMap()
+                    longArrayOf(m["upload"] ?: 0, m["download"] ?: 0, m["total"] ?: 0, m["expire"] ?: 0)
+                }
                 return c.inputStream.use { String(it.readBytes(), Charsets.UTF_8) }
             } finally { c.disconnect() }
         }
