@@ -32,7 +32,7 @@ object Core {
     /** Locked config running: these words are hidden in the log; quiet = only short status lines. */
     @Volatile var mask: List<String> = listOf()
     @Volatile var quiet = false
-    private val QUIET_OK = listOf("Connected", "Connecting", "Disconnected", "Reconnect", "Connection lost", "Ping", "Locked", "Note", "VPN permission", "No config", "Starting")
+    private val QUIET_OK = listOf("Connected", "Connecting", "Disconnected", "Reconnect", "Connection lost", "Ping", "Locked", "Note", "VPN permission", "No config", "Starting", "[ping]")
 
     fun log(s0: String) {
         if (quiet && QUIET_OK.none { s0.startsWith(it) }) return
@@ -62,7 +62,7 @@ object Core {
     fun dns(c: Context) = listOf(Store.str(c, "dns1", "1.1.1.1"), Store.str(c, "dns2", "1.0.0.1")).filter { it.isNotBlank() }
 
     /** Full Xray config. tun = with the TUN inbound (VPN), else outbounds only (ping test). */
-    fun config(c: Context, n: Node, tun: Boolean, localPort: Int = 0): String {
+    fun config(c: Context, n: Node, tun: Boolean, localPort: Int = 0, more: List<Int> = listOf()): String {
         val frag = Store.flag(c, "frag", false)
         val o = JSONObject()
         o.put("log", JSONObject().put("loglevel", Store.str(c, "loglevel", "warning")))
@@ -98,6 +98,8 @@ object Core {
             st.put("sockopt", (st.optJSONObject("sockopt") ?: JSONObject()).put("dialerProxy", "fwd-out"))
         }
         outs.put(pob)
+        // parallel DNS tunnels: one outbound per local port, Xray spreads the connections over them
+        more.forEachIndexed { i, mp -> outs.put(n.outbound(Store.flag(c, "mux", false), false, mp).put("tag", "proxy-" + (i + 2))) }
         if (plain) outs.put(JSONObject().put("tag", "fwd-out").put("protocol", "freedom")
             .put("settings", JSONObject().put("redirect", (if (n.addr.contains(':')) "[" + n.addr + "]" else n.addr) + ":" + n.port).put("domainStrategy", "UseIP")))
         if (tcpOnly) outs.put(JSONObject().put("tag", "dns-out").put("protocol", "dns"))
@@ -113,7 +115,12 @@ object Core {
         if (Store.flag(c, "quic", false)) rules.put(JSONObject().put("type", "field").put("network", "udp").put("port", "443").put("outboundTag", "block"))
         if (Store.flag(c, "lan", true)) rules.put(JSONObject().put("type", "field").put("outboundTag", "direct")
             .put("ip", JSONArray(listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "fc00::/7", "fe80::/10"))))
-        o.put("routing", JSONObject().put("domainStrategy", Store.str(c, "dstrat", "AsIs")).put("rules", rules))
+        val rt = JSONObject().put("domainStrategy", Store.str(c, "dstrat", "AsIs"))
+        if (more.isNotEmpty()) {
+            rules.put(JSONObject().put("type", "field").put("network", "tcp,udp").put("balancerTag", "tunnels"))
+            rt.put("balancers", JSONArray().put(JSONObject().put("tag", "tunnels").put("selector", JSONArray().put("proxy")).put("strategy", JSONObject().put("type", "roundRobin"))))
+        }
+        o.put("routing", rt.put("rules", rules))
         return o.toString()
     }
 
@@ -147,7 +154,7 @@ object Core {
 
     /** Delay (ms) and a short reason when it fails, for the small label in the list. */
     fun pingWhy(c: Context, n: Node): Pair<Int, String> {
-        if (Helper.needs(n)) return -1 to "connect to test"
+        if (Helper.needs(n)) return helperPing(c, n)
         return try {
             env(c)
             val ms = libv2ray.Libv2ray.measureOutboundDelay(config(c, n, false), testUrl(c)).toInt()
@@ -167,11 +174,34 @@ object Core {
         }
     }
 
+    private val helperSlots = java.util.concurrent.Semaphore(2)
+
+    /** DNS tunnels and UDP Custom: start the engine for a moment (quietly), measure through it, stop it. */
+    private fun helperPing(c: Context, n: Node): Pair<Int, String> {
+        helperSlots.acquire()
+        val h = Helper.of(c, n, true) ?: run { helperSlots.release(); return -1 to "unknown type" }
+        return try {
+            env(c)
+            h.start()
+            val ms = libv2ray.Libv2ray.measureOutboundDelay(config(c, n, false, h.port), testUrl(c)).toInt()
+            ms to (if (ms > 0) "" else "timeout")
+        } catch (e: Throwable) {
+            val m = e.message ?: ""
+            -1 to when {
+                m.contains("login", true) || m.contains("Auth", true) -> "login failed"
+                m.contains("did not start") || m.contains("stopped") -> "tunnel failed"
+                m.contains("public key", true) -> "no public key"
+                m.contains("timeout", true) || m.contains("deadline", true) -> "timeout"
+                else -> "failed"
+            }
+        } finally { try { h.stop() } catch (e: Throwable) { }; helperSlots.release() }
+    }
+
     /** Delay of a real request through the running VPN (local socks inbound), ms. */
-    fun tunnelPing(c: Context): Int = try {
+    fun tunnelPing(c: Context, tries: Int = 2): Int = try {
         val px = java.net.Proxy(java.net.Proxy.Type.SOCKS, java.net.InetSocketAddress("127.0.0.1", Store.str(c, "socks", "10808").toIntOrNull() ?: 10808))
         var best = -1
-        for (k in 0..1) {
+        for (k in 0 until tries) {
             val t0 = System.nanoTime()
             val h = java.net.URL(testUrl(c)).openConnection(px) as HttpURLConnection
             h.connectTimeout = 8000; h.readTimeout = 8000

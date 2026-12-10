@@ -7,16 +7,42 @@ package com.rex.tunnel
  */
 interface Helper {
     val port: Int
+    val ports: List<Int> get() = listOf(port)
     val alive: Boolean
     fun start()
     fun stop()
 
     companion object {
         fun needs(n: Node) = n.type == "udp" || n.type in Node.TUNNELS
-        fun of(c: android.content.Context, n: Node): Helper? = when (n.type) {
+        fun of(c: android.content.Context, n: Node, quiet: Boolean = false): Helper? = when (n.type) {
             "udp" -> UdpCustom(c, n)
-            "dnstt", "vay", "slip", "v2dns" -> DnsSsh(c, n)
+            "slip" -> DnsSsh(c, n, quiet = quiet)          // Slipstream uses all resolvers itself (multipath)
+            "dnstt", "vay", "v2dns" -> if (n.par > 1 && !quiet) Multi(c, n) else DnsSsh(c, n, quiet = quiet)
             else -> null
         }
     }
+}
+
+/** Parallel DNS tunnels: N engines (resolvers taken in turn), Xray spreads the connections over their ports. */
+class Multi(private val c: android.content.Context, private val n: Node) : Helper {
+    private val list = mutableListOf<DnsSsh>()
+    override val port: Int get() = list.firstOrNull()?.port ?: 0
+    override val ports: List<Int> get() = list.map { it.port }
+    override val alive: Boolean get() = list.isNotEmpty() && list.all { it.alive }
+
+    override fun start() {
+        val rs = n.resList
+        val ts = (0 until n.par.coerceIn(1, 4)).map { i ->
+            val h = DnsSsh(c, n, rs[i % rs.size], tag = " #" + (i + 1))
+            Thread { try { h.start() } catch (e: Exception) { Core.log("Tunnel #" + (i + 1) + ": " + (e.message ?: "failed")) } } to h
+        }
+        ts.forEach { it.first.start() }
+        ts.forEach { it.first.join(70000) }
+        list.clear(); list.addAll(ts.map { it.second }.filter { it.alive })
+        if (list.isEmpty()) { stop(); throw Exception("No tunnel started") }
+        if (list.size < ts.size) Core.log("Using " + list.size + " of " + ts.size + " tunnels")
+        ts.map { it.second }.filter { !it.alive }.forEach { it.stop() }
+    }
+
+    override fun stop() { list.forEach { try { it.stop() } catch (e: Exception) { } }; list.clear() }
 }

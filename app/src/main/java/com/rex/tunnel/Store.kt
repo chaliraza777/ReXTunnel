@@ -20,13 +20,13 @@ object Store {
         return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { Profile(it.optString("id"), it.optString("g", "default"), it.optString("link"), it.optInt("ping", -1), it.optLong("used", 0)) }.toMutableList()
     }
 
-    fun saveProfiles(c: Context, l: List<Profile>) {
+    @Synchronized fun saveProfiles(c: Context, l: List<Profile>) {
         val a = JSONArray()
         for (x in l) a.put(JSONObject().put("id", x.id).put("g", x.group).put("link", x.link).put("ping", x.ping).put("used", x.used))
         p(c).edit().putString("profiles", a.toString()).apply()
     }
 
-    fun add(c: Context, group: String, nodes: List<Node>): Int {
+    @Synchronized fun add(c: Context, group: String, nodes: List<Node>): Int {
         val l = profiles(c)
         for (n in nodes) l.add(Profile(UUID.randomUUID().toString(), group, n.toLink()))
         saveProfiles(c, l)
@@ -52,7 +52,7 @@ object Store {
     var tab: String = "default"
 
     /** Add bytes used through a config (kept per config, shown on its row). */
-    fun addUsed(c: Context, id: String, bytes: Long) {
+    @Synchronized fun addUsed(c: Context, id: String, bytes: Long) {
         if (bytes <= 0) return
         val l = profiles(c); val x = l.firstOrNull { it.id == id } ?: return
         x.used += bytes; saveProfiles(c, l)

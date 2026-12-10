@@ -72,10 +72,7 @@ class MainActivity : Base() {
         bar.addView(label("ReX Tunnel", 19f, C.text, true).also { it.setPadding(dp(8), 0, 0, 0) }, lp(0, WRAP, 1f))
         bar.addView(ico("paste") { importClipboard() })
         bar.addView(ico("qr") { scanQr() })
-        val pb = ico("pulse") { pingTap() }
-        pb.setOnLongClickListener { pingAll(); true }
-        pingBtn = pb as Ico
-        bar.addView(pb)
+        bar.addView(ico("pulse") { pingAll() })
         bar.addView(ico("plus") { addMenu() })
         val more = ico("more") { }
         more.setOnClickListener { moreMenu(more) }
@@ -129,6 +126,11 @@ class MainActivity : Base() {
         lb.gravity = Gravity.CENTER_VERTICAL
         lb.setPadding(dp(16), 0, dp(8), dp(4))
         lb.addView(label("Logs", 15f, C.text, true), lp(0, WRAP, 1f))
+        val lv = label("⚡", 17f, C.amber, true)
+        lv.gravity = Gravity.CENTER
+        lv.setOnClickListener { liveTap() }
+        liveBtn = lv
+        lb.addView(lv, lp(dp(36), dp(36)).also { it.marginEnd = dp(4) })
         lb.addView(rowIco("copy", C.accent) { copyText(synchronized(Core.logs) { Core.logs.joinToString("\n") }) })
         lb.addView(rowIco("trash", C.red) { synchronized(Core.logs) { Core.logs.clear() }; Core.changed() })
         p2.addView(lb)
@@ -176,24 +178,30 @@ class MainActivity : Base() {
         frame.safeArea()
         setContentView(frame)
         drawDots(0)
+        Core.live = Store.flag(this, "live", false)
+        drawLive()
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 3)
         handleIntent(intent)
     }
 
     private var pager: ViewPager2? = null
     private lateinit var subCard: LinearLayout
-    private var pingBtn: Ico? = null
+    private var liveBtn: TextView? = null
 
-    /** Ping button: connected = live ping on / off (every 3 s through the tunnel), not connected = ping all configs. */
-    private fun pingTap() {
-        if (Core.state != Core.ON) { pingAll(); return }
+    /** ⚡ in the log header: continuous ping (every 2 s through the tunnel, written in the log) on / off. */
+    private fun liveTap() {
         Core.live = !Core.live
+        Store.setFlag(this, "live", Core.live)
         if (!Core.live) Core.livePing = -1
-        toast(if (Core.live) "Live ping on" else "Live ping off")
-        drawPingBtn()
+        Core.log(if (Core.live) "[ping] Continuous ping on" + (if (Core.state != Core.ON) " (starts when connected)" else "") else "[ping] Continuous ping off")
+        drawLive()
     }
 
-    private fun drawPingBtn() { pingBtn?.let { it.color = if (Core.live && Core.state == Core.ON) C.green else C.accent; it.invalidate() } }
+    private fun drawLive() {
+        val b = liveBtn ?: return
+        b.setTextColor(if (Core.live) C.onAccent else C.amber)
+        b.background = box(if (Core.live) C.amber else (C.amber and 0x00FFFFFF) or 0x22000000, dp(18).toFloat())
+    }
     private lateinit var swipe: androidx.swiperefreshlayout.widget.SwipeRefreshLayout
     private var drawerView: FrameLayout? = null
     private val errs = HashMap<String, String>()
@@ -440,7 +448,7 @@ class MainActivity : Base() {
         else if (Core.state == Core.CONNECTING) status.text = "Connecting · " + Core.name
         ad.notifyDataSetChanged()
         if (drawerView?.visibility == View.VISIBLE) drawHead()
-        drawPingBtn()
+        drawLive()
     }
 
     private val tick = object : Runnable {
@@ -600,7 +608,8 @@ class MainActivity : Base() {
             errs.remove(p.id)
             pool.execute {
                 val n = Core.pinned(this, p)
-                val (ms, why) = if (n == null) -1 to "bad link" else Core.pingWhy(this, n)
+                val busy = Core.state == Core.ON && Store.selected(this)?.id == p.id && n != null && Helper.needs(n)
+                val (ms, why) = if (n == null) -1 to "bad link" else if (busy) Core.tunnelPing(this).let { it to (if (it > 0) "" else "timeout") } else Core.pingWhy(this, n)
                 runOnUiThread {
                     if (ms <= 0) errs[p.id] = why.ifEmpty { "timeout" } else errs.remove(p.id)
                     val v = if (ms > 0) ms else 0   // 0 = failed (kept), -1 = not tested

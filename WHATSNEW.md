@@ -1,7 +1,12 @@
-- Speed and data now count only what your apps send (Xray counters). DNS / SSH tunnel overhead is no longer shown as traffic.
-- Ping button in the top bar (instead of the theme button): when connected, tap for live ping every 3 s (shown in the app and the notification); when not connected, tap = ping all. Long press = ping all.
-- Theme moved to the side menu and Settings
-- Export locked config (share sheet → "Export locked config"): server details hidden, plus optional locks: rooted phones, packet sniffers, hide logs, mobile data only, lock to device ID, expiry, note
-- Locked configs can't be edited or opened; logs hide the server, user and keys
-- "My device ID" in the side menu and Settings
-- New copy icon (logs and share sheet)
+- Ping now works for SlowDNS, VayDNS, Slipstream, V2Ray + DNS and UDP Custom too (the engine starts for a moment, 2 at a time)
+- Logs: ⚡ button next to copy = continuous ping on / off (every 2 s, written in the log like "[ping] Reply … time=230ms")
+- Top bar ping button = ping all configs
+- Edit screen: paste icon at the top (HTTP Custom style). On V2Ray + DNS a vless:// link fills the UUID; any other link loads the whole config; a UUID or public key is pasted into its box
+- DNS speed:
+  - Several resolvers (tap the chips to add / remove)
+  - Parallel tunnels (1–4) for SlowDNS, VayDNS and V2Ray + DNS: Xray spreads connections over them
+  - Slipstream uses all resolvers at once (multipath)
+  - Fast engine for SlowDNS / V2Ray + DNS (VayDNS in dnstt mode, same server) with query length
+  - VayDNS tuned for far resolvers (1.5 s query wait, 200 workers, bigger queues)
+  - V2Ray + DNS Mux 16 streams
+- Fixes: data usage saving is safe while pinging; the connected DNS config is pinged through the tunnel (no second login)

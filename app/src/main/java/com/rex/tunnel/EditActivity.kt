@@ -39,6 +39,8 @@ class EditActivity : Base() {
         bar.setPadding(dp(8), dp(12), dp(8), dp(8))
         bar.addView(top("✕") { finish() })
         bar.addView(label(if (p == null) "New config" else "Edit config", 18f, C.text, true).also { it.setPadding(dp(8), 0, 0, 0) }, lp(0, WRAP, 1f))
+        val pi = Ico(this, "paste"); pi.background = press(0, dp(22).toFloat()); pi.setOnClickListener { pasteIn() }
+        bar.addView(pi, lp(dp(44), dp(44)))
         bar.addView(top("✓") { save() })
         root.addView(bar)
         pane = LinearLayout(this)
@@ -139,14 +141,21 @@ class EditActivity : Base() {
     }
 
     /** Quick picks under a field. */
-    private fun picks(k: String, vals: List<String>) {
+    private fun picks(k: String, vals: List<String>, multi: Boolean = false) {
         val hs = HorizontalScrollView(this)
         hs.isHorizontalScrollBarEnabled = false
         val r = LinearLayout(this)
         r.setPadding(0, dp(6), 0, 0)
         for (v in vals) {
-            val c = chip(v, f[k]?.text?.toString() == v)
-            c.setOnClickListener { f[k]?.setText(v) }
+            val cur = f[k]?.text?.toString()?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: listOf()
+            val c = chip(v, if (multi) v in cur else f[k]?.text?.toString() == v)
+            c.setOnClickListener {
+                if (!multi) { f[k]?.setText(v); return@setOnClickListener }
+                val now = f[k]?.text?.toString()?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.toMutableList() ?: mutableListOf()
+                if (v in now) { if (now.size > 1) now.remove(v) } else now.add(v)
+                f[k]?.setText(now.joinToString(", "))
+                read(); draw()
+            }
             r.addView(c, lp(WRAP, WRAP).also { it.marginEnd = dp(6) })
         }
         hs.addView(r)
@@ -216,9 +225,18 @@ class EditActivity : Base() {
             note(Node.TUNNELS[n.type] + " domain (the NS record of your server)")
             if (n.type != "slip") { field("pbk", "Public key", n.pbk, hint = "hex"); note("The server's public key (ReXUI: Settings → DNS)") }
             if (n.type != "slip") choice("DNS transport", listOf("udp" to "UDP", "dot" to "DoT (DNS over TLS)", "doh" to "DoH (DNS over HTTPS)"), n.dnsMode) { n.dnsMode = it }
-            field("res", "DNS resolver", n.res, hint = "1.1.1.1:53")
-            picks("res", if (n.dnsMode == "doh") listOf("https://cloudflare-dns.com/dns-query", "https://dns.google/dns-query") else listOf("1.1.1.1:53", "8.8.8.8:53", "9.9.9.9:53", "208.67.222.222:53"))
-            note("IP or domain (host:port)")
+            field("res", "DNS resolver(s)", n.res, hint = "1.1.1.1:53, 8.8.8.8:53")
+            picks("res", if (n.dnsMode == "doh") listOf("https://cloudflare-dns.com/dns-query", "https://dns.google/dns-query") else listOf("1.1.1.1:53", "8.8.8.8:53", "9.9.9.9:53", "208.67.222.222:53", "1.0.0.1:53", "8.8.4.4:53"), true)
+            note("IP or domain (host:port). Tap to add / remove: several resolvers, comma separated" + if (n.type == "slip") " — Slipstream uses them all at once (multipath)." else " — parallel tunnels use them in turn.")
+            if (n.type != "slip") {
+                choice("Parallel tunnels", listOf("1" to "1 (normal)", "2" to "2 · faster", "3" to "3 · faster", "4" to "4 · fastest"), n.par.toString()) { n.par = it.toInt() }
+                note(if (n.type == "v2dns") "More tunnels at once = more speed for browsing and downloads (Xray spreads the connections)."
+                    else "Each tunnel is one more SSH login: your user's connection limit must allow it.")
+            }
+            if (n.type == "dnstt" || n.type == "v2dns") {
+                toggle("Fast engine", "VayDNS engine in dnstt mode: longer waits, more workers, query length below. Works with the same server.", n.fast) { n.fast = it; draw() }
+                if (n.fast) choice("Query length", listOf("0" to "Default (101)", "60" to "60 · strict networks", "101" to "101 · balanced", "150" to "150", "200" to "200", "253" to "253 · maximum"), n.qlen.toString()) { n.qlen = it.toInt() }
+            }
             when (n.type) {
                 "vay" -> {
                     choice("Response record type", Node.RTYPES.map { it to it.uppercase() }, n.rtype) { n.rtype = it }
@@ -235,7 +253,7 @@ class EditActivity : Base() {
                     toggle("GSO", "Generic Segmentation Offload, faster on some phones (--gso)", n.gso) { n.gso = it }
                 }
             }
-            if (n.type == "v2dns") { field("id", "UUID", n.id); note("The V2Ray UUID of your DNS user") }
+            if (n.type == "v2dns") { field("id", "UUID", n.id); note("The V2Ray UUID of your DNS user. Tip: copy its vless:// link and tap the paste icon at the top.") }
             else field("id", "SSH username:password", n.id, hint = "user:password")
         } else {
             field("id", "Private key", n.id)
@@ -258,6 +276,33 @@ class EditActivity : Base() {
         if (a.isEmpty() || a == b) return true
         fun base(x: String) = if (x.any { it.isLetter() }) x.split('.').takeLast(2).joinToString(".") else x
         return a.any { it.isLetter() } && b.any { it.isLetter() } && base(a) == base(b)
+    }
+
+    /** HTTP Custom-style paste: a V2Ray link fills the UUID of V2Ray + DNS; any other link loads the whole config. */
+    private fun pasteIn() {
+        read()
+        val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val t = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim() ?: ""
+        if (t.isEmpty()) { toast("The clipboard is empty"); return }
+        val m = Node.parseMany(t).firstOrNull()
+        when {
+            m != null && m.locked -> toast("Locked configs can't be opened here")
+            m != null && n.type == "v2dns" && m.type in setOf("vless", "vmess") -> {
+                n.id = m.id
+                if (n.name.isEmpty()) n.name = m.name
+                toast("UUID filled from the V2Ray link"); draw()
+            }
+            m != null -> {
+                val keep = n.name
+                n = m
+                if (n.name.isEmpty()) n.name = keep
+                origSni = n.sni; origHost = n.host
+                toast("Loaded " + n.label); draw()
+            }
+            Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$").matches(t) && n.type in setOf("vless", "vmess", "v2dns") -> { n.id = t; toast("UUID pasted"); draw() }
+            Regex("^[0-9a-fA-F]{64}$").matches(t) && n.type in Node.TUNNELS -> { n.pbk = t.lowercase(); toast("Public key pasted"); draw() }
+            else -> toast("No config, UUID or key in the clipboard")
+        }
     }
 
     private fun save() {

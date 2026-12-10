@@ -15,7 +15,7 @@ import java.net.Socket
  * SSH over a DNS tunnel: the tunnel client (dnstt, VayDNS or Slipstream, run as a small program) gives a local TCP port
  * that reaches the server's SSH; we log in over it and give Xray a local SOCKS5 port (TCP; DNS goes over TCP).
  */
-class DnsSsh(private val c: Context, private val n: Node) : Helper {
+class DnsSsh(private val c: Context, private val n: Node, private val resOne: String? = null, private val quiet: Boolean = false, private val tag: String = "") : Helper {
     private val nm = Node.TUNNELS[n.type] ?: n.type
     private val ssh = n.type != "v2dns"   // V2Ray + DNS: Xray talks VLESS straight into the tunnel
     private var proc: Process? = null
@@ -27,37 +27,50 @@ class DnsSsh(private val c: Context, private val n: Node) : Helper {
     override val alive: Boolean get() = running && proc?.isAlive == true && (!ssh || session?.isConnected == true)
 
     /** How the queries reach the resolver: -udp host:53, -dot host:853 or -doh https://… */
-    private fun transport(res: String): List<String> = when (n.dnsMode) {
+    private fun transport(res: String, raw: String): List<String> = when (n.dnsMode) {
         "dot" -> listOf("-dot", if (res.substringAfterLast(':', "") == "53") res.substringBeforeLast(':') + ":853" else res)
-        "doh" -> listOf("-doh", if (n.res.startsWith("https://")) n.res else "https://" + res.substringBeforeLast(':') + "/dns-query")
+        "doh" -> listOf("-doh", if (raw.startsWith("https://")) raw else "https://" + res.substringBeforeLast(':') + "/dns-query")
         else -> listOf("-udp", res)
     }
 
-    private fun cmd(bin: String, res: String, local: Int): List<String> = when (n.type) {
-        "dnstt", "v2dns" -> listOf(bin) + transport(res) + listOf("-pubkey", n.pbk, n.ns, "127.0.0.1:$local")
-        "vay" -> listOf(bin) + transport(res) + listOf("-pubkey", n.pbk, "-domain", n.ns, "-listen", "127.0.0.1:$local", "-log-level", "warning",
-            "-record-type", n.rtype) + (if (n.qlen > 0) listOf("-max-qname-len", n.qlen.toString()) else listOf()) +
-            (if (n.rps > 0) listOf("-rps", n.rps.toString()) else listOf())
-        else -> listOf(bin, "--tcp-listen-port", local.toString(), "--tcp-listen-host", "127.0.0.1", if (n.authMode) "--authoritative" else "--resolver", res,
-            "--domain", n.ns, "--keep-alive-interval", n.keep.coerceIn(100, 65000).toString()) +
-            listOf("--congestion-control", n.cc.ifEmpty { "bbr" }) + (if (n.gso) listOf("--gso") else listOf())
+    /** host[:port] or https://host/… → ip:port (looked up once, so the engine does not need DNS itself). */
+    private fun resolve(r: String): String {
+        val r0 = if (r.startsWith("https://")) r.removePrefix("https://").substringBefore('/') else r
+        val rh = (if (r0.contains(':') && !r0.startsWith("[") && r0.count { it == ':' } == 1) r0.substringBeforeLast(':') else r0.substringBeforeLast("]:", r0)).trim('[', ']')
+        val rp = (if (r0.contains("]:") || (r0.count { it == ':' } == 1)) r0.substringAfterLast(':', "") else "").toIntOrNull() ?: if (n.dnsMode == "dot") 853 else if (n.dnsMode == "doh") 443 else 53
+        val rip = InetAddress.getByName(rh).hostAddress ?: rh
+        return (if (rip.contains(':')) "[$rip]" else rip) + ":" + rp
     }
 
+    /** VayDNS tuning for slow, far resolvers: longer per-query wait, more workers, bigger queues (fewer drops = faster). */
+    private val vayTune = listOf("-udp-timeout", "1500ms", "-udp-workers", "200", "-queue-size", "1024")
+
+    private fun cmd(bin: String, res: List<String>, raw: String, local: Int): List<String> = when {
+        n.type == "slip" -> listOf(bin, "--tcp-listen-port", local.toString(), "--tcp-listen-host", "127.0.0.1") +
+            res.flatMap { listOf(if (n.authMode) "--authoritative" else "--resolver", it) } +
+            listOf("--domain", n.ns, "--keep-alive-interval", n.keep.coerceIn(100, 65000).toString(), "--congestion-control", n.cc.ifEmpty { "bbr" }) +
+            (if (n.gso) listOf("--gso") else listOf())
+        n.type == "vay" || n.fast -> listOf(bin) + transport(res[0], raw) + listOf("-pubkey", n.pbk, "-domain", n.ns, "-listen", "127.0.0.1:$local", "-log-level", "warning") +
+            (if (n.type == "vay") listOf("-record-type", n.rtype) else listOf("-dnstt-compat")) +
+            (if (n.qlen > 0) listOf("-max-qname-len", n.qlen.toString()) else listOf()) +
+            (if (n.rps > 0) listOf("-rps", n.rps.toString()) else listOf()) + (if (n.dnsMode == "udp") vayTune else listOf())
+        else -> listOf(bin) + transport(res[0], raw) + listOf("-pubkey", n.pbk, n.ns, "127.0.0.1:$local")
+    }
+
+    private fun say(t: String) { if (!quiet) Core.log(t) }
+
     override fun start() {
-        val lib = mapOf("dnstt" to "libdnstt.so", "v2dns" to "libdnstt.so", "vay" to "libvaydns.so", "slip" to "libslipstream.so")[n.type] ?: throw Exception("unknown tunnel")
+        val lib = when { n.type == "slip" -> "libslipstream.so"; n.type == "vay" || n.fast -> "libvaydns.so"; else -> "libdnstt.so" }
         val bin = File(c.applicationInfo.nativeLibraryDir, lib)
         if (!bin.exists()) throw Exception(nm + " engine is missing in this build")
         if (n.type != "slip" && n.pbk.isEmpty()) throw Exception("The public key is missing")
-        val r0 = if (n.res.startsWith("https://")) n.res.removePrefix("https://").substringBefore('/') else n.res
-        val rh = (if (r0.contains(':') && !r0.startsWith("[") && r0.count { it == ':' } == 1) r0.substringBeforeLast(':') else r0.substringBeforeLast("]:", r0)).trim('[', ']')
-        val rp = r0.substringAfterLast(':', "").toIntOrNull() ?: if (n.dnsMode == "dot") 853 else if (n.dnsMode == "doh") 443 else 53
-        val rip = InetAddress.getByName(rh).hostAddress ?: rh
-        val res = (if (rip.contains(':')) "[$rip]" else rip) + ":" + rp
+        val raws = if (n.type == "slip") n.resList else listOf(resOne ?: n.resList[0])
+        val res = raws.map { resolve(it) }
         val local = UdpCustom.freePort()
-        Core.log(nm + " · " + n.ns + " via " + res)
-        val p = ProcessBuilder(cmd(bin.absolutePath, res, local)).redirectErrorStream(true).start()
+        say(nm + tag + " · " + n.ns + " via " + res.joinToString(", ") + if (n.fast && n.type != "vay") " (fast engine)" else "")
+        val p = ProcessBuilder(cmd(bin.absolutePath, res, raws[0], local)).redirectErrorStream(true).start()
         proc = p
-        Thread { try { p.inputStream.bufferedReader().forEachLine { l -> val s = l.trim(); if (s.isNotEmpty() && !s.contains("debug", true)) Core.log(nm + ": " + s.take(160)) } } catch (e: Exception) { } }.start()
+        Thread { try { p.inputStream.bufferedReader().forEachLine { l -> val s = l.trim(); if (s.isNotEmpty() && !s.contains("debug", true)) say(nm + tag + ": " + s.take(160)) } } catch (e: Exception) { } }.start()
         val t0 = System.currentTimeMillis()
         while (!UdpCustom.open(local)) {
             if (!p.isAlive) throw Exception(nm + " stopped")
@@ -67,7 +80,7 @@ class DnsSsh(private val c: Context, private val n: Node) : Helper {
         if (!ssh) {   // V2Ray + DNS: Xray connects VLESS to this port itself
             port = local
             running = true
-            Core.log("$nm tunnel ready")
+            say("$nm$tag tunnel ready")
             return
         }
         val user = n.id.substringBefore(':'); val pw = n.id.substringAfter(':', "")
@@ -84,7 +97,7 @@ class DnsSsh(private val c: Context, private val n: Node) : Helper {
         ses.setServerAliveCountMax(4)
         try { ses.connect(45000) } catch (e: Exception) { stop(); throw Exception("SSH login over " + nm + ": " + (e.message ?: "failed")) }
         session = ses
-        Core.log("SSH login OK · $user (" + nm + ")")
+        say("SSH login OK$tag · $user (" + nm + ")")
         val ss = ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"))
         server = ss
         port = ss.localPort

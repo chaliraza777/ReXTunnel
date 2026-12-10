@@ -47,6 +47,10 @@ class Node {
     var cc = "bbr"              // Slipstream: congestion control (bbr | dcubic); BBR is much faster over DNS
     var authMode = false        // Slipstream: --authoritative
     var gso = false             // Slipstream: --gso
+    var fast = false            // SlowDNS / V2Ray+DNS: run the VayDNS engine in dnstt-compatible mode (tunable, often faster)
+    var par = 1                 // DNS tunnels: parallel tunnels (more resolvers / sessions, Xray spreads connections)
+    /** All resolvers (the resolver box can hold several, comma separated). */
+    val resList: List<String> get() = res.split(',', ' ', '\n').map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("1.1.1.1:53") }
 
     val label: String get() {
         if (type == "hy2") return "(Hysteria2" + (if (hop.isNotEmpty()) " + hop" else "") + ")"
@@ -92,6 +96,8 @@ class Node {
             if (cc != "bbr") q["cc"] = cc
             if (authMode) q["auth"] = "1"
             if (gso) q["gso"] = "1"
+            if (fast) q["fe"] = "1"
+            if (par > 1) q["par"] = par.toString()
             return "rexdns://$type/$ui@${hostPart()}?" + q.entries.joinToString("&") { it.key + "=" + enc(it.value) } + "#$nm"
         }
         if (type == "udp") {
@@ -139,7 +145,7 @@ class Node {
             val s = JSONObject().put("address", "127.0.0.1").put("port", localPort).put("id", id).put("encryption", "none")
             return JSONObject().put("tag", "proxy").put("protocol", "vless").put("settings", s)
                 .put("streamSettings", JSONObject().put("network", "raw"))
-                .put("mux", JSONObject().put("enabled", true).put("concurrency", 8).put("xudpConcurrency", 8).put("xudpProxyUDP443", "reject"))
+                .put("mux", JSONObject().put("enabled", true).put("concurrency", 16).put("xudpConcurrency", 16).put("xudpProxyUDP443", "reject"))
         }
         if (localPort > 0) return JSONObject().put("tag", "proxy").put("protocol", "socks")
             .put("settings", JSONObject().put("address", "127.0.0.1").put("port", localPort))
@@ -367,6 +373,7 @@ class Node {
             n.dnsMode = q("mode").ifEmpty { "udp" }; n.rtype = q("rt").ifEmpty { "txt" }
             n.qlen = q("ql").toIntOrNull() ?: 0; n.rps = q("rps").toIntOrNull() ?: 0
             n.keep = q("ka").toIntOrNull() ?: 400; n.cc = q("cc").ifEmpty { "bbr" }; n.authMode = q("auth") == "1"; n.gso = q("gso") == "1"
+            n.fast = q("fe") == "1"; n.par = (q("par").toIntOrNull() ?: 1).coerceIn(1, 4)
             n.name = dec(u.encodedFragment)
             return if (n.ns.isEmpty()) null else n
         }

@@ -53,6 +53,7 @@ class TunService : VpnService() {
         if (n == null) { Core.log("No config selected"); shutdown(null); return }
         Core.name = n.name
         Core.quiet = false
+        Core.live = Store.flag(this, "live", false)
         Core.mask = if (n.locked) listOf(n.addr, n.host, n.sni, n.ns, n.id, n.id.substringBefore(':'), n.id.substringAfter(':', ""), n.pbk, n.path, n.res.substringBeforeLast(':'))
             .filter { it.length >= 3 }.distinct().sortedByDescending { it.length } else listOf()
         n.lock?.let { lk ->
@@ -92,7 +93,7 @@ class TunService : VpnService() {
             on = true
             var port = 0
             if (Helper.needs(n)) port = helperUp(n)
-            c.startLoop(Core.config(this, n, true, port), fd.fd)
+            c.startLoop(Core.config(this, n, true, port, helper?.ports?.drop(1) ?: listOf()), fd.fd)
             if (!c.isRunning) throw Exception("Xray did not start")
             Core.go(Core.ON)
             Core.log("Connected")
@@ -141,7 +142,7 @@ class TunService : VpnService() {
                     helper?.stop()
                     try { core?.stopLoop() } catch (e: Throwable) { }
                     val port = helperUp(n)
-                    core?.startLoop(Core.config(this, n, true, port), fd.fd)
+                    core?.startLoop(Core.config(this, n, true, port, helper?.ports?.drop(1) ?: listOf()), fd.fd)
                     Core.go(Core.ON)
                     Core.log("Reconnected")
                 } catch (e: Exception) {
@@ -152,6 +153,7 @@ class TunService : VpnService() {
     }
 
     private var profId = ""
+    @Volatile private var pinging = false
     private var savedBytes = 0L
 
     /** Every second: speed and data of this session (this app's traffic = the tunnel's traffic to the server). */
@@ -167,7 +169,7 @@ class TunService : VpnService() {
                 var r = 0L; var t = 0L
                 try {
                     for (e in (core?.queryAllOutboundTrafficStats() ?: "").split(';')) {
-                        val f = e.split(','); if (f.size != 3 || f[0] != "proxy") continue
+                        val f = e.split(','); if (f.size != 3 || !f[0].startsWith("proxy")) continue
                         val v = f[2].toLongOrNull() ?: 0
                         if (f[1] == "downlink") r += v else if (f[1] == "uplink") t += v
                     }
@@ -176,7 +178,14 @@ class TunService : VpnService() {
                 Core.sessRx += r; Core.sessTx += t
                 if (Core.state == Core.ON) notifySpeed()
                 if (++k % 30 == 0) saveUsage()
-                if (Core.live && k % 3 == 0 && Core.state == Core.ON) Thread { val ms = Core.tunnelPing(this); if (Core.live) { Core.livePing = ms; Core.changed() } }.start()
+                if (Core.live && k % 2 == 0 && Core.state == Core.ON && !pinging) {
+                    pinging = true
+                    Thread {
+                        val ms = Core.tunnelPing(this, 1)
+                        if (Core.live && on) { Core.livePing = ms; Core.log(if (ms > 0) "[ping] Reply: status=204 time=${ms}ms" else "[ping] Request timed out") }
+                        pinging = false
+                    }.start()
+                }
             }
         }.start()
     }
