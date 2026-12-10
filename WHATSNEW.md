@@ -1,10 +1,7 @@
-- Faster SSH over DNS: bigger SSH window (128 KB → 4 MB), 32 KB packets, AES-GCM first
-- Slipstream uses BBR by default
-- VayDNS: query length picker (60 / 101 / 150 / 200 / 253)
-- New icons: share, edit, delete on every config
-- New side menu (header with status) and new ⋮ menu with icons
-- Data usage on each config, and subscription usage / limit / days left (from your panel)
-- Notification: live ↓ ↑ speed, speed bar, session data, timer, Disconnect
-- Quick Settings toggle: connect / stop with the selected config
-- Long press the app icon: Connect / Stop, Ping all
-- Settings: per-app proxy (only / bypass apps), connect on start, always-on VPN, block QUIC, domain strategy, MTU, ping test URL, log level, reset data usage
+- Speed and data now count only what your apps send (Xray counters). DNS / SSH tunnel overhead is no longer shown as traffic.
+- Ping button in the top bar (instead of the theme button): when connected, tap for live ping every 3 s (shown in the app and the notification); when not connected, tap = ping all. Long press = ping all.
+- Theme moved to the side menu and Settings
+- Export locked config (share sheet → "Export locked config"): server details hidden, plus optional locks: rooted phones, packet sniffers, hide logs, mobile data only, lock to device ID, expiry, note
+- Locked configs can't be edited or opened; logs hide the server, user and keys
+- "My device ID" in the side menu and Settings
+- New copy icon (logs and share sheet)

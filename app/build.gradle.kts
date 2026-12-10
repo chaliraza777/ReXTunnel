@@ -14,6 +14,7 @@ android {
         targetSdk = 35
         versionCode = 100 + vc
         versionName = "0.1.$vc"
+        buildConfigField("String", "LOCK_KEY", "\"" + (System.getenv("RX_LOCK") ?: "rextunnel-dev") + "\"")
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     signingConfigs {
@@ -36,6 +37,7 @@ android {
             signingConfig = if (System.getenv("RX_KS") != null) signingConfigs.getByName("rx") else signingConfigs.getByName("debug")
         }
     }
+    buildFeatures { buildConfig = true }
     packaging { jniLibs { useLegacyPackaging = true } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

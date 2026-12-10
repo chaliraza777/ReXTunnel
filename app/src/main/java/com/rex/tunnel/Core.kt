@@ -29,7 +29,15 @@ object Core {
     fun unlisten(f: () -> Unit) { listeners.remove(f) }
     fun changed() = main.post { listeners.toList().forEach { it() } }
 
-    fun log(s: String) {
+    /** Locked config running: these words are hidden in the log; quiet = only short status lines. */
+    @Volatile var mask: List<String> = listOf()
+    @Volatile var quiet = false
+    private val QUIET_OK = listOf("Connected", "Connecting", "Disconnected", "Reconnect", "Connection lost", "Ping", "Locked", "Note", "VPN permission", "No config", "Starting")
+
+    fun log(s0: String) {
+        if (quiet && QUIET_OK.none { s0.startsWith(it) }) return
+        var s = s0
+        for (m in mask) if (m.length >= 3) s = s.replace(m, "•••", true)
         synchronized(logs) {
             logs.add("[" + fmt.format(Date()) + "] " + s)
             while (logs.size > 400) logs.removeAt(0)
@@ -48,6 +56,8 @@ object Core {
     @Volatile var txSpeed = 0L
     @Volatile var sessRx = 0L
     @Volatile var sessTx = 0L
+    @Volatile var livePing = -1
+    @Volatile var live = false
 
     fun dns(c: Context) = listOf(Store.str(c, "dns1", "1.1.1.1"), Store.str(c, "dns2", "1.0.0.1")).filter { it.isNotBlank() }
 

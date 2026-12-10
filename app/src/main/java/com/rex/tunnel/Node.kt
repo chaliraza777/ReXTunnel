@@ -11,6 +11,9 @@ import java.net.URLEncoder
 class Node {
     var type = "vless"          // vless | vmess | trojan | ss | hy2 | wg | udp (UDP Custom) | dnstt | vay | slip (SSH over a DNS tunnel)
     var name = ""
+    var lockBlob = ""           // rext:// locked config: the sealed link (what is saved and shared)
+    var lock: org.json.JSONObject? = null
+    val locked get() = lockBlob.isNotEmpty()
     var addr = ""
     var port = 443
     var id = ""                 // UUID, or password for trojan / ss
@@ -59,6 +62,7 @@ class Node {
 
     /** Back to a share link (vless://, vmess://, trojan://, ss://). */
     fun toLink(): String {
+        if (locked) return lockBlob
         val nm = enc(name)
         if (type == "vmess") {
             val o = JSONObject().put("v", "2").put("ps", name).put("add", addr).put("port", port.toString()).put("id", id).put("aid", "0")
@@ -223,6 +227,7 @@ class Node {
                     link.startsWith("wireguard://") || link.startsWith("wg://") -> wg(link)
                     link.startsWith("slipnet://") -> slipnet(link)
                     link.startsWith("rexdns://") -> rexdns(link)
+                    link.startsWith("rext://") -> Lock.open(link)?.let { o -> parse(o.optString("l"))?.also { n -> if (n.locked) return null; n.lockBlob = link.substringBefore('#'); n.lock = o } }
                     link.startsWith("udpcustom://") -> udpLine(link.substringAfter("://").substringBefore('#'), dec(link.substringAfter('#', "")))
                     !link.contains("://") && link.contains('@') -> udpLine(link, "")
                     else -> null

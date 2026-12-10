@@ -52,7 +52,17 @@ class TunService : VpnService() {
         val n = p?.let { Core.pinned(this, it) }
         if (n == null) { Core.log("No config selected"); shutdown(null); return }
         Core.name = n.name
-        Core.log("Starting · " + n.name + " · " + n.addr + ":" + n.port + " " + n.label)
+        Core.quiet = false
+        Core.mask = if (n.locked) listOf(n.addr, n.host, n.sni, n.ns, n.id, n.id.substringBefore(':'), n.id.substringAfter(':', ""), n.pbk, n.path, n.res.substringBeforeLast(':'))
+            .filter { it.length >= 3 }.distinct().sortedByDescending { it.length } else listOf()
+        n.lock?.let { lk ->
+            val why = Lock.check(this, lk)
+            if (why != null) { Core.log("Locked: $why"); shutdown(null); return }
+            if (lk.optString("note").isNotEmpty()) Core.log("Note: " + lk.optString("note"))
+            Core.quiet = lk.optBoolean("log")
+        }
+        if (n.locked) Core.log("Starting · " + n.name + " · locked config " + n.label)
+        else Core.log("Starting · " + n.name + " · " + n.addr + ":" + n.port + " " + n.label)
         try {
             val b = Builder()
             b.setSession(n.name.ifEmpty { "ReX Tunnel" })
@@ -142,26 +152,31 @@ class TunService : VpnService() {
     }
 
     private var profId = ""
-    private var baseRx = 0L
-    private var baseTx = 0L
     private var savedBytes = 0L
 
     /** Every second: speed and data of this session (this app's traffic = the tunnel's traffic to the server). */
+    /** Every second: speed and data of what your apps send through the config (Xray's own counters, not DNS / SSH overhead). */
     private fun meter() {
-        val uid = android.os.Process.myUid()
-        baseRx = android.net.TrafficStats.getUidRxBytes(uid); baseTx = android.net.TrafficStats.getUidTxBytes(uid)
         savedBytes = 0; Core.sessRx = 0; Core.sessTx = 0
+        try { core?.queryAllOutboundTrafficStats() } catch (e: Throwable) { }   // start from zero
         Thread {
-            var lr = baseRx; var lt = baseTx; var k = 0
+            var k = 0
             while (on) {
                 Thread.sleep(1000)
                 if (!on) break
-                val r = android.net.TrafficStats.getUidRxBytes(uid); val t = android.net.TrafficStats.getUidTxBytes(uid)
-                Core.rxSpeed = (r - lr).coerceAtLeast(0); Core.txSpeed = (t - lt).coerceAtLeast(0)
-                Core.sessRx = (r - baseRx).coerceAtLeast(0); Core.sessTx = (t - baseTx).coerceAtLeast(0)
-                lr = r; lt = t
+                var r = 0L; var t = 0L
+                try {
+                    for (e in (core?.queryAllOutboundTrafficStats() ?: "").split(';')) {
+                        val f = e.split(','); if (f.size != 3 || f[0] != "proxy") continue
+                        val v = f[2].toLongOrNull() ?: 0
+                        if (f[1] == "downlink") r += v else if (f[1] == "uplink") t += v
+                    }
+                } catch (e: Throwable) { }
+                Core.rxSpeed = r; Core.txSpeed = t
+                Core.sessRx += r; Core.sessTx += t
                 if (Core.state == Core.ON) notifySpeed()
                 if (++k % 30 == 0) saveUsage()
+                if (Core.live && k % 3 == 0 && Core.state == Core.ON) Thread { val ms = Core.tunnelPing(this); if (Core.live) { Core.livePing = ms; Core.changed() } }.start()
             }
         }.start()
     }
@@ -180,7 +195,7 @@ class TunService : VpnService() {
         val sp = maxOf(dn, up); if (sp > peak) peak = sp
         val text = "↓ " + Store.size(dn) + "/s   ↑ " + Store.size(up) + "/s"
         val sub = "Session " + Store.size(Core.sessRx + Core.sessTx) + "  (↓ " + Store.size(Core.sessRx) + " · ↑ " + Store.size(Core.sessTx) + ")"
-        val b = builder(Core.name.ifEmpty { "ReX Tunnel" }, text)
+        val b = builder(Core.name.ifEmpty { "ReX Tunnel" }, text + if (Core.livePing > 0) "   · " + Core.livePing + " ms" else "")
         b.setStyle(Notification.BigTextStyle().bigText(text + "\n" + sub)).setSubText(sub)
         if (Store.flag(this, "nspeed", true)) b.setProgress(100, ((sp * 100) / peak).toInt().coerceIn(0, 100), false)
         nm.notify(1, b.build())

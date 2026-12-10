@@ -112,6 +112,9 @@ jobs:
           echo "${SK#*|}" | base64 -d > "$RUNNER_TEMP/rx.jks"
           echo "RX_KS=$RUNNER_TEMP/rx.jks" >> "$GITHUB_ENV"
           echo "RX_PW=$P" >> "$GITHUB_ENV"
+          L=$(printf '%s' "rextunnel-lock-v1|$SK" | sha256sum | cut -c1-64)
+          echo "::add-mask::$L"
+          echo "RX_LOCK=$L" >> "$GITHUB_ENV"
 
       - name: Build
         env:

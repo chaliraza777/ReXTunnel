@@ -161,6 +161,9 @@ class SettingsActivity : Base() {
         row("Always-on VPN", "Android setting: keep the VPN on / block without VPN", null) {
             try { startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) } catch (e: Exception) { }
         }
+        row("My device ID", Lock.deviceId(this) + "  (tap to copy)", null) {
+            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("id", Lock.deviceId(this))); toast("Copied")
+        }
         sec("Per-app proxy")
         val mode = Store.str(this, "apps_mode", "off")
         val n = Store.str(this, "apps", "").split(",").count { it.isNotBlank() }

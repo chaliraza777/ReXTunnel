@@ -55,6 +55,25 @@ class Ico(ctx: Context, private val kind: String) : View(ctx) {
                 c.drawPath(path, p)
             }
             "plus" -> { c.drawLine(x(12f), y(4f), x(12f), y(20f), p); c.drawLine(x(4f), y(12f), x(20f), y(12f), p) }
+            "copy" -> {
+                c.drawRoundRect(RectF(x(8f), y(8f), x(20f), y(20f)), s / 10f, s / 10f, p)
+                val r = Path(); r.moveTo(x(16f), y(5f)); r.lineTo(x(16f), y(4.5f)); r.quadTo(x(16f), y(4f), x(15f), y(4f)); r.lineTo(x(5f), y(4f)); r.quadTo(x(4f), y(4f), x(4f), y(5f)); r.lineTo(x(4f), y(15f)); r.quadTo(x(4f), y(16f), x(5f), y(16f)); r.lineTo(x(5.5f), y(16f)); c.drawPath(r, p)
+            }
+            "lock" -> {
+                c.drawRoundRect(RectF(x(5f), y(10.5f), x(19f), y(21f)), s / 10f, s / 10f, p)
+                c.drawArc(RectF(x(8f), y(3f), x(16f), y(13f)), 180f, 180f, false, p)
+                c.drawLine(x(8f), y(8f), x(8f), y(10.5f), p); c.drawLine(x(16f), y(8f), x(16f), y(10.5f), p)
+                c.drawLine(x(12f), y(14.5f), x(12f), y(17f), p)
+            }
+            "pulse" -> {
+                val r = Path(); r.moveTo(x(2.5f), y(12f)); r.lineTo(x(7f), y(12f)); r.lineTo(x(9.5f), y(5f)); r.lineTo(x(14f), y(19f)); r.lineTo(x(16.5f), y(12f)); r.lineTo(x(21.5f), y(12f)); c.drawPath(r, p)
+            }
+            "id" -> {
+                c.drawRoundRect(RectF(x(2.5f), y(5f), x(21.5f), y(19f)), s / 10f, s / 10f, p)
+                c.drawCircle(x(8.5f), y(11f), s * 0.09f, p)
+                c.drawLine(x(5.5f), y(16f), x(11.5f), y(16f), p)
+                c.drawLine(x(14f), y(10f), x(19f), y(10f), p); c.drawLine(x(14f), y(14f), x(18f), y(14f), p)
+            }
             "share" -> {
                 c.drawLine(x(12f), y(3f), x(12f), y(15f), p)
                 c.drawLine(x(7.5f), y(7.5f), x(12f), y(3f), p); c.drawLine(x(16.5f), y(7.5f), x(12f), y(3f), p)

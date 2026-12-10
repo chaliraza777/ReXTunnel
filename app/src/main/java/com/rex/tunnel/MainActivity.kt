@@ -72,7 +72,10 @@ class MainActivity : Base() {
         bar.addView(label("ReX Tunnel", 19f, C.text, true).also { it.setPadding(dp(8), 0, 0, 0) }, lp(0, WRAP, 1f))
         bar.addView(ico("paste") { importClipboard() })
         bar.addView(ico("qr") { scanQr() })
-        bar.addView(ico(if (C.light) "moon" else "sun") { Store.setFlag(this, "light", !C.light); recreate() })
+        val pb = ico("pulse") { pingTap() }
+        pb.setOnLongClickListener { pingAll(); true }
+        pingBtn = pb as Ico
+        bar.addView(pb)
         bar.addView(ico("plus") { addMenu() })
         val more = ico("more") { }
         more.setOnClickListener { moreMenu(more) }
@@ -126,7 +129,7 @@ class MainActivity : Base() {
         lb.gravity = Gravity.CENTER_VERTICAL
         lb.setPadding(dp(16), 0, dp(8), dp(4))
         lb.addView(label("Logs", 15f, C.text, true), lp(0, WRAP, 1f))
-        lb.addView(rowIco("paste", C.accent) { copyText(synchronized(Core.logs) { Core.logs.joinToString("\n") }) })
+        lb.addView(rowIco("copy", C.accent) { copyText(synchronized(Core.logs) { Core.logs.joinToString("\n") }) })
         lb.addView(rowIco("trash", C.red) { synchronized(Core.logs) { Core.logs.clear() }; Core.changed() })
         p2.addView(lb)
         logList = ListView(this)
@@ -179,6 +182,18 @@ class MainActivity : Base() {
 
     private var pager: ViewPager2? = null
     private lateinit var subCard: LinearLayout
+    private var pingBtn: Ico? = null
+
+    /** Ping button: connected = live ping on / off (every 3 s through the tunnel), not connected = ping all configs. */
+    private fun pingTap() {
+        if (Core.state != Core.ON) { pingAll(); return }
+        Core.live = !Core.live
+        if (!Core.live) Core.livePing = -1
+        toast(if (Core.live) "Live ping on" else "Live ping off")
+        drawPingBtn()
+    }
+
+    private fun drawPingBtn() { pingBtn?.let { it.color = if (Core.live && Core.state == Core.ON) C.green else C.accent; it.invalidate() } }
     private lateinit var swipe: androidx.swiperefreshlayout.widget.SwipeRefreshLayout
     private var drawerView: FrameLayout? = null
     private val errs = HashMap<String, String>()
@@ -311,7 +326,9 @@ class MainActivity : Base() {
         item("globe", "What's my IP?", "IP, country and ISP") { myIp() }
         item("tile", "Add quick toggle", "Connect from the quick panel") { QuickTile.askAdd(this) { toast(it) } }
         item("log", "Logs") { pager?.setCurrentItem(1, true) }
+        item("id", "My device ID", "For configs locked to this phone") { showDeviceId() }
         sec("App")
+        item(if (C.light) "moon" else "sun", if (C.light) "Dark theme" else "Light theme") { Store.setFlag(this, "light", !C.light); recreate() }
         item("gear", "Settings") { startActivity(Intent(this, SettingsActivity::class.java)) }
         item("info", "About") {
             AlertDialog.Builder(this).setTitle("ReX Tunnel $v")
@@ -423,18 +440,18 @@ class MainActivity : Base() {
         else if (Core.state == Core.CONNECTING) status.text = "Connecting · " + Core.name
         ad.notifyDataSetChanged()
         if (drawerView?.visibility == View.VISIBLE) drawHead()
+        drawPingBtn()
     }
 
     private val tick = object : Runnable {
         override fun run() {
             if (Core.state == Core.ON) {
-                val rx = TrafficStats.getUidRxBytes(Process.myUid()); val tx = TrafficStats.getUidTxBytes(Process.myUid())
                 val s = (System.currentTimeMillis() - Core.since) / 1000
                 val t = String.format("%02d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
-                val sp = if (lastRx >= 0) "   ↓ " + speed((rx - lastRx).toDouble()) + "   ↑ " + speed((tx - lastTx).toDouble()) else ""
-                status.text = "● Connected · $t$sp   · " + Store.size(Core.sessRx + Core.sessTx)
+                val sp = "   ↓ " + speed(Core.rxSpeed.toDouble()) + "   ↑ " + speed(Core.txSpeed.toDouble())
+                val pg = if (Core.live) "   · " + (if (Core.livePing > 0) "${Core.livePing} ms" else "ping…") else ""
+                status.text = "● Connected · $t$sp   · " + Store.size(Core.sessRx + Core.sessTx) + pg
                 status.setTextColor(C.green)
-                lastRx = rx; lastTx = tx
             } else { lastRx = -1; status.setTextColor(C.muted) }
             ui.postDelayed(this, 1000)
         }
@@ -477,7 +494,8 @@ class MainActivity : Base() {
         Core.log("Imported " + nodes.size + " config(s)")
         toast("Added " + nodes.size)
         reload()
-        if (nodes.size == 1) Store.profiles(this).lastOrNull()?.let { startActivity(Intent(this, EditActivity::class.java).putExtra("id", it.id)) }
+        if (nodes.size == 1 && nodes[0].locked) lockInfo(nodes[0])
+        else if (nodes.size == 1) Store.profiles(this).lastOrNull()?.let { startActivity(Intent(this, EditActivity::class.java).putExtra("id", it.id)) }
     }
 
     private fun scanQr() {
@@ -562,7 +580,7 @@ class MainActivity : Base() {
                     .setPositiveButton("Save") { _, _ -> val gs = Store.groups(this); gs.firstOrNull { it.id == g.id }?.name = e.text.toString().trim().ifEmpty { g.name }; Store.saveGroups(this, gs); reload() }
                     .setNegativeButton("Cancel", null).show()
             },
-            Item("paste", "Copy link") { copyText(g.url) },
+            Item("copy", "Copy link") { copyText(g.url) },
             Item("trash", "Delete", C.red) {
                 AlertDialog.Builder(this).setMessage("Delete " + g.name + " and its configs?").setPositiveButton("Delete") { _, _ ->
                     Store.saveGroups(this, Store.groups(this).filter { it.id != g.id })
@@ -600,12 +618,78 @@ class MainActivity : Base() {
     }
 
     private fun share(p: Profile) {
-        val link = p.node?.toLink() ?: p.link
-        sheet(p.node?.name ?: "", listOf(
-            Item("paste", "Copy link") { copyText(link) },
+        val n = p.node
+        val link = n?.toLink() ?: p.link
+        val items = mutableListOf(
+            Item("copy", if (n?.locked == true) "Copy locked link" else "Copy link") { copyText(link) },
             Item("qr", "Show QR") { showQr(link) },
             Item("share", "Share") { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null)) },
-        ))
+        )
+        if (n != null && !n.locked) items.add(Item("lock", "Export locked config", C.amber) { exportLocked(n) })
+        if (n?.locked == true) items.add(Item("info", "Lock rules") { lockInfo(n) })
+        sheet(n?.name ?: "", items)
+    }
+
+    private fun lockInfo(n: Node) {
+        val o = n.lock ?: return
+        val t = Lock.rules(o).joinToString("\n") { "• $it" } + (if (o.optString("note").isNotEmpty()) "\n\nNote: " + o.optString("note") else "")
+        AlertDialog.Builder(this).setTitle("🔒 " + n.name.ifEmpty { "Locked config" }).setMessage(t).setPositiveButton("OK", null).show()
+    }
+
+    private fun showDeviceId() {
+        val id = Lock.deviceId(this)
+        AlertDialog.Builder(this).setTitle("My device ID").setMessage(id + "\n\nSend this to the config owner if your config must be locked to this phone.")
+            .setPositiveButton("Copy") { _, _ -> copyText(id) }.setNegativeButton("Close", null).show()
+    }
+
+    /** NetMod-style export: the link is sealed (server hidden) with the rules you tick. */
+    private fun exportLocked(n0: Node) {
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.setPadding(dp(20), dp(6), dp(20), dp(4))
+        fun cap(t: String) = col.addView(label(t, 12f, C.muted, true).also { it.setPadding(dp(2), dp(12), 0, dp(4)) })
+        cap("NAME")
+        val nm = input("Config name", n0.name); col.addView(nm)
+        cap("LOCKS")
+        fun cb(t: String, on: Boolean = false): android.widget.CheckBox {
+            val b = android.widget.CheckBox(this); b.text = t; b.isChecked = on; b.setTextColor(C.text); b.textSize = 15f
+            b.buttonTintList = android.content.res.ColorStateList.valueOf(C.accent)
+            col.addView(b); return b
+        }
+        cb("Hide server details (always on)", true).isEnabled = false
+        val root = cb("Block rooted phones")
+        val snf = cb("Block packet sniffers (HttpCanary, PCAPdroid…)")
+        val lg = cb("Hide logs")
+        val wf = cb("Mobile data only (block Wi-Fi)")
+        val hwB = cb("Lock to device ID")
+        val hw = input("Device ID(s), comma separated"); hw.visibility = View.GONE; col.addView(hw)
+        hwB.setOnCheckedChangeListener { _, on -> hw.visibility = if (on) View.VISIBLE else View.GONE }
+        val exB = cb("Set expiry")
+        val days = input("Days from today", "30", InputType.TYPE_CLASS_NUMBER); days.visibility = View.GONE; col.addView(days)
+        exB.setOnCheckedChangeListener { _, on -> days.visibility = if (on) View.VISIBLE else View.GONE }
+        cap("NOTE (OPTIONAL)")
+        val note = input("Shown to the user when connecting"); col.addView(note)
+        col.addView(label("Stops normal users from seeing or copying your server. A skilled reverse engineer can still break it.", 11f, C.muted).also { it.setPadding(dp(2), dp(12), 0, 0) })
+        val sv = android.widget.ScrollView(this); sv.addView(col)
+        AlertDialog.Builder(this).setTitle("Export locked config").setView(sv)
+            .setPositiveButton("Create") { _, _ ->
+                val n = Node.parse(n0.toLink()) ?: return@setPositiveButton
+                n.name = nm.text.toString().trim().ifEmpty { n0.name }
+                val o = org.json.JSONObject().put("l", n.toLink()).put("v", 1)
+                if (root.isChecked) o.put("root", true)
+                if (snf.isChecked) o.put("snf", true)
+                if (lg.isChecked) o.put("log", true)
+                if (wf.isChecked) o.put("wifi", true)
+                if (hwB.isChecked && hw.text.isNotBlank()) o.put("hw", hw.text.toString().uppercase().replace(" ", ""))
+                if (exB.isChecked) (days.text.toString().toIntOrNull() ?: 0).takeIf { it > 0 }?.let { o.put("exp", System.currentTimeMillis() + it * 86_400_000L) }
+                if (note.text.isNotBlank()) o.put("note", note.text.toString().trim())
+                val blob = Lock.seal(o)
+                sheet("🔒 " + n.name, listOf(
+                    Item("copy", "Copy locked link") { copyText(blob) },
+                    Item("qr", "Show QR") { showQr(blob) },
+                    Item("share", "Share") { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, blob), null)) },
+                ))
+            }.setNegativeButton("Cancel", null).show()
     }
 
     private fun showQr(t: String) {
@@ -697,7 +781,7 @@ class MainActivity : Base() {
             val nm = label(n?.name?.ifEmpty { "No name" } ?: "Unknown link", 15f, C.gold)
             nm.maxLines = 1; nm.ellipsize = TextUtils.TruncateAt.END
             col.addView(nm)
-            val h = label(if (n == null) "" else n.addr + ":" + n.port, 14f, C.text)
+            val h = label(if (n == null) "" else if (n.locked) "🔒 Locked config" else n.addr + ":" + n.port, 14f, C.text)
             h.maxLines = 1; h.ellipsize = TextUtils.TruncateAt.END
             col.addView(h)
             val r3 = LinearLayout(c)
@@ -713,7 +797,8 @@ class MainActivity : Base() {
             col.addView(r3)
             card.addView(col, lp(0, WRAP, 1f))
             card.addView(rowIco("share", C.accent) { share(p) })
-            card.addView(rowIco("edit", C.accent) { startActivity(Intent(c, EditActivity::class.java).putExtra("id", p.id)) })
+            if (n?.locked == true) card.addView(rowIco("lock", C.amber) { lockInfo(n) })
+            else card.addView(rowIco("edit", C.accent) { startActivity(Intent(c, EditActivity::class.java).putExtra("id", p.id)) })
             card.addView(rowIco("trash", C.red) {
                 AlertDialog.Builder(c).setMessage("Delete " + (n?.name ?: "this config") + "?").setPositiveButton("Delete") { _, _ ->
                     Store.saveProfiles(c, Store.profiles(c).filter { it.id != p.id }); reload()

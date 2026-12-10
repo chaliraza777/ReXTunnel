@@ -28,6 +28,7 @@ class EditActivity : Base() {
         pid = intent.getStringExtra("id")
         val p = pid?.let { id -> Store.profiles(this).firstOrNull { it.id == id } }
         n = p?.node ?: Node().also { it.type = intent.getStringExtra("type") ?: "vless"; if (it.type == "trojan") it.sec = "tls"; if (it.type == "udp") it.port = 36712; if (it.type == "ss") it.method = "2022-blake3-aes-128-gcm"; if (it.type == "wg") it.port = 51820 }
+        if (n.locked) { toast("Locked config: it can't be edited"); finish(); return }
         group = p?.group ?: (intent.getStringExtra("group") ?: "default")
         origSni = n.sni; origHost = n.host
 
