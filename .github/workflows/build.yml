@@ -64,9 +64,12 @@ jobs:
             g=${a%%:*}; d=$GITHUB_WORKSPACE/app/src/main/jniLibs/${a#*:}
             mkdir -p $d
             CGO_ENABLED=0 GOOS=linux GOARCH=$g GOARM=7 go install -trimpath -ldflags "-s -w" www.bamsoftware.com/git/dnstt.git/dnstt-client@v1.20240513.0
-            CGO_ENABLED=0 GOOS=linux GOARCH=$g GOARM=7 go install -trimpath -ldflags "-s -w" github.com/net2share/vaydns/vaydns-client@latest
             cp /tmp/gp/bin/linux_$g/dnstt-client $d/libdnstt.so
-            cp /tmp/gp/bin/linux_$g/vaydns-client $d/libvaydns.so
+          done
+          git clone -q --depth 1 https://github.com/net2share/vaydns /tmp/vay   # has replace lines: build inside its module
+          cd /tmp/vay
+          for a in arm64:arm64-v8a arm:armeabi-v7a; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=${a%%:*} GOARM=7 go build -trimpath -ldflags "-s -w" -o $GITHUB_WORKSPACE/app/src/main/jniLibs/${a#*:}/libvaydns.so ./vaydns-client
           done
           ls -la $GITHUB_WORKSPACE/app/src/main/jniLibs/*
 
