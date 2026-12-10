@@ -9,8 +9,8 @@ android {
     namespace = "com.rex.tunnel"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.rex.tunnel"
-        minSdk = 26
+        applicationId = "com.rexui.tunnel"
+        minSdk = 29
         targetSdk = 35
         versionCode = 100 + vc
         versionName = "0.1.$vc"

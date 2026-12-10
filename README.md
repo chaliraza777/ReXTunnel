@@ -12,4 +12,4 @@ A simple, open source VPN client for **your own servers**: ReXUI panels and any 
 
 Coming next: UDP Custom, SSH over DNS tunnels (SlowDNS / DNSTT, VayDNS, Slipstream).
 
-Built on [AndroidLibXrayLite](https://github.com/2dust/AndroidLibXrayLite) (Xray core). Needs Android 8 or newer.
+Built on [AndroidLibXrayLite](https://github.com/2dust/AndroidLibXrayLite) (Xray core). Needs Android 10 or newer.
