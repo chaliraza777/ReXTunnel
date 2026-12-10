@@ -86,14 +86,14 @@ jobs:
             abi=${a%%:*}; t=${a#*:}
             # 1st pass builds the vendored OpenSSL; picoquic's CMake (NDK toolchain) can not find it by itself,
             # so the 2nd pass names the files directly.
-            ANDROID_ABI=$abi cargo ndk -t $abi -P 26 build --release -p slipstream-client --features openssl-vendored >/dev/null 2>&1 || true
+            ANDROID_ABI=$abi cargo ndk -t $abi -P 26 build --release -p slipstream-client --features openssl-vendored,picoquic-minimal-build >/dev/null 2>&1 || true
             OD=$(dirname $(find target/$t/release/build -path '*openssl-sys*' -name libcrypto.a | head -1))/..
             echo "OpenSSL for $abi: $OD"; ls $OD/lib* $OD/include | head
             ( export OPENSSL_ROOT_DIR=$(realpath $OD) OPENSSL_INCLUDE_DIR=$(realpath $OD/include) OPENSSL_USE_STATIC_LIBS=TRUE
               mkdir -p /tmp/nopc; export PKG_CONFIG_LIBDIR=/tmp/nopc PKG_CONFIG_PATH= PKG_CONFIG_SYSROOT_DIR=   # pkg-config finds nothing: not the runner's own OpenSSL
               export OPENSSL_CRYPTO_LIBRARY=$(realpath $(find $OD -name libcrypto.a | head -1)) OPENSSL_SSL_LIBRARY=$(realpath $(find $OD -name libssl.a | head -1))
               rm -rf .picoquic-build
-              ANDROID_ABI=$abi cargo ndk -t $abi -P 26 build --release -p slipstream-client --features openssl-vendored ) \
+              ANDROID_ABI=$abi cargo ndk -t $abi -P 26 build --release -p slipstream-client --features openssl-vendored,picoquic-minimal-build ) \
               && cp target/$t/release/slipstream-client $GITHUB_WORKSPACE/app/src/main/jniLibs/$abi/libslipstream.so \
               || echo "::warning::Slipstream for $abi did not build"
           done
