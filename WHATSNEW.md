@@ -1,7 +1,4 @@
 Test build:
-- Name: ReX Tunnel
-- New top bar like NetMod: ☰ side menu (left), paste, QR, theme and ⋮ menu (Ping all, Sort by ping, Update subscription, Add, Delete failed)
-- Ping errors are shown small under each config (for example "no TLS: blocked by Xray", "timeout")
-- Pull down on a subscription tab to update it
-- QR scanner opens upright
+- VLESS / Trojan without TLS (port 80, CDN) now connect: Xray 26 blocks them to a public address, so the app passes them through a small local forwarder. They are marked "no TLS" (not encrypted).
+- Dark theme: neutral dark grey (no more purple background), white text on the violet buttons
 - Theme switch fixed

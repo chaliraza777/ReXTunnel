@@ -1,21 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#0E0A18</color>
+    <color name="bg">#101216</color>
     <style name="Theme.RT" parent="Theme.AppCompat.NoActionBar">
-        <item name="colorPrimary">#1C1330</item>
-        <item name="colorPrimaryDark">#0E0A18</item>
-        <item name="colorAccent">#A78BFA</item>
-        <item name="colorControlNormal">#6B5E8A</item>
+        <item name="colorPrimary">#1B1E24</item>
+        <item name="colorPrimaryDark">#101216</item>
+        <item name="colorAccent">#8B7CF8</item>
+        <item name="colorControlNormal">#5F6672</item>
         <item name="android:windowBackground">@color/bg</item>
-        <item name="android:statusBarColor">#0E0A18</item>
-        <item name="android:navigationBarColor">#0E0A18</item>
+        <item name="android:statusBarColor">#101216</item>
+        <item name="android:navigationBarColor">#101216</item>
         <item name="alertDialogTheme">@style/RT.Dialog</item>
     </style>
     <style name="RT.Dialog" parent="Theme.AppCompat.Dialog.Alert">
         <item name="android:windowBackground">@drawable/dlg</item>
-        <item name="colorAccent">#A78BFA</item>
-        <item name="android:textColorPrimary">#EDE9FE</item>
-        <item name="android:textColorSecondary">#9F94B8</item>
+        <item name="colorAccent">#8B7CF8</item>
+        <item name="android:textColorPrimary">#ECEEF2</item>
+        <item name="android:textColorSecondary">#9AA1AC</item>
         <item name="buttonBarPositiveButtonStyle">@style/RT.Btn</item>
         <item name="buttonBarNegativeButtonStyle">@style/RT.Btn.Neg</item>
         <item name="buttonBarNeutralButtonStyle">@style/RT.Btn.Neg</item>
@@ -23,11 +23,11 @@
     <style name="RT.Btn" parent="Widget.AppCompat.Button.ButtonBar.AlertDialog">
         <item name="android:textAllCaps">false</item>
         <item name="android:textStyle">bold</item>
-        <item name="android:textColor">#A78BFA</item>
+        <item name="android:textColor">#8B7CF8</item>
     </style>
     <style name="RT.Btn.Neg">
         <item name="android:textStyle">normal</item>
-        <item name="android:textColor">#9F94B8</item>
+        <item name="android:textColor">#9AA1AC</item>
     </style>
     <color name="bg_light">#F6F4FC</color>
     <style name="Theme.RT.Light" parent="Theme.AppCompat.Light.NoActionBar">

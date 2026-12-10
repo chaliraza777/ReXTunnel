@@ -153,7 +153,7 @@ class MainActivity : Base() {
         root.addView(status)
 
         // play / stop
-        fab = label("▶", 24f, C.bg, true)
+        fab = label("▶", 24f, C.onAccent, true)
         fab.gravity = Gravity.CENTER
         fab.background = box(C.accent, dp(30).toFloat())
         fab.elevation = dp(6).toFloat()
@@ -318,7 +318,7 @@ class MainActivity : Base() {
         val groups = Store.groups(this)
         if (groups.none { it.id == Store.tab }) Store.tab = "default"
         tabs.removeAllViews()
-        val add = label("＋", 18f, C.bg, true)
+        val add = label("＋", 18f, C.onAccent, true)
         add.gravity = Gravity.CENTER
         add.background = press(C.accent, dp(12).toFloat())
         add.setOnClickListener { addSub() }

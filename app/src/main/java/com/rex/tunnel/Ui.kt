@@ -10,11 +10,12 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.Locale
 
-/** ReX colours: dark (purple night) or light (white). */
+/** ReX colours: dark (neutral grey) or light (white), violet accent. onAccent = text on the accent colour. */
 object C {
     var bg = 0; var card = 0; var card2 = 0; var sel = 0; var line = 0; var text = 0; var muted = 0; var logc = 0
     var accent = 0; var deep = 0; var gold = 0; var green = 0; var red = 0; var amber = 0; var coral = 0; var ripple = 0
     var light = false
+    const val onAccent = -0x1
     init { set(false) }
     fun set(l: Boolean) {
         light = l
@@ -24,8 +25,9 @@ object C {
             text = 0xFF1E1537.toInt(); muted = 0xFF6B6385.toInt(); logc = 0xFF4B3F72.toInt(); accent = 0xFF7C3AED.toInt()
             gold = 0xFFB45309.toInt(); green = 0xFF0F9F5F.toInt(); red = 0xFFDC2626.toInt(); amber = 0xFFC27803.toInt(); coral = 0xFFC2410C.toInt(); ripple = 0x1F000000
         } else {
-            bg = 0xFF0E0A18.toInt(); card = 0xFF1C1330.toInt(); card2 = 0xFF271B42.toInt(); sel = 0xFF231942.toInt(); line = 0xFF33264F.toInt()
-            text = 0xFFEDE9FE.toInt(); muted = 0xFF9F94B8.toInt(); logc = 0xFFC4B5FD.toInt(); accent = 0xFFA78BFA.toInt()
+            // neutral dark (grey, not purple); the accent stays violet
+            bg = 0xFF101216.toInt(); card = 0xFF1B1E24.toInt(); card2 = 0xFF252931.toInt(); sel = 0xFF23263A.toInt(); line = 0xFF2E333C.toInt()
+            text = 0xFFECEEF2.toInt(); muted = 0xFF9AA1AC.toInt(); logc = 0xFFC3C9D3.toInt(); accent = 0xFF8B7CF8.toInt()
             gold = 0xFFFAC775.toInt(); green = 0xFF3FD18B.toInt(); red = 0xFFF26B6B.toInt(); amber = 0xFFF0B44C.toInt(); coral = 0xFFF0997B.toInt(); ripple = 0x22FFFFFF
         }
     }
@@ -69,7 +71,7 @@ fun Context.label(text: CharSequence, size: Float, color: Int, bold: Boolean = f
 }
 
 fun Context.chip(text: String, on: Boolean): TextView {
-    val t = label(text, 13f, if (on) C.bg else C.text, on)
+    val t = label(text, 13f, if (on) C.onAccent else C.text, on)
     t.background = press(if (on) C.accent else C.card, dp(16).toFloat(), if (on) C.accent else C.line, 1)
     t.setPadding(dp(13), dp(7), dp(13), dp(7))
     return t
@@ -89,7 +91,7 @@ fun Context.input(hint: String, value: String = "", type: Int = android.text.Inp
 }
 
 fun Context.button(text: String, primary: Boolean): TextView {
-    val b = label(text, 15f, if (primary) C.bg else C.text, true)
+    val b = label(text, 15f, if (primary) C.onAccent else C.text, true)
     b.gravity = Gravity.CENTER
     b.background = press(if (primary) C.accent else C.card2, dp(14).toFloat())
     b.setPadding(dp(14), dp(13), dp(14), dp(13))

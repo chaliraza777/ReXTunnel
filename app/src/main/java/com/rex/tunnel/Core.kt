@@ -64,7 +64,19 @@ object Core {
         o.put("inbounds", ins)
         val outs = JSONArray()
         val tcpOnly = localPort > 0 && n.type in setOf("dnstt", "vay", "slip")   // SSH carries TCP only
-        outs.put(n.outbound(Store.flag(c, "mux", false), frag && localPort == 0 && n.type !in setOf("hy2", "wg"), localPort))
+        val rules = JSONArray()
+        var out = n
+        if (n.plain && localPort == 0) {
+            // VLESS / Trojan without TLS (your own server, e.g. port 80 / CDN): Xray 26 only allows them to a local address,
+            // so a local forwarder (tunnel inbound -> direct) carries the bytes to the real server.
+            val fp = UdpCustom.freePort()
+            ins.put(JSONObject().put("tag", "fwd-in").put("listen", "127.0.0.1").put("port", fp).put("protocol", "tunnel")
+                .put("settings", JSONObject().put("address", n.addr).put("port", n.port).put("network", "tcp")))
+            rules.put(JSONObject().put("type", "field").put("inboundTag", JSONArray(listOf("fwd-in"))).put("outboundTag", "fwd-out"))
+            out = n.viaLocal(fp)
+        }
+        outs.put(out.outbound(Store.flag(c, "mux", false), frag && localPort == 0 && n.type !in setOf("hy2", "wg"), localPort))
+        if (rules.length() > 0) outs.put(JSONObject().put("tag", "fwd-out").put("protocol", "freedom"))
         if (tcpOnly) outs.put(JSONObject().put("tag", "dns-out").put("protocol", "dns"))
         outs.put(JSONObject().put("tag", "direct").put("protocol", "freedom").put("settings", JSONObject().put("domainStrategy", "UseIP")))
         outs.put(JSONObject().put("tag", "block").put("protocol", "blackhole"))
@@ -74,7 +86,6 @@ object Core {
         o.put("outbounds", outs)
         val ds = if (tcpOnly) dns(c).map { "tcp://$it" } else dns(c)   // SSH carries TCP only: DNS over TCP
         o.put("dns", JSONObject().put("servers", JSONArray(ds)).put("queryStrategy", if (Store.flag(c, "ipv6", false)) "UseIP" else "UseIPv4"))
-        val rules = JSONArray()
         if (tcpOnly) rules.put(JSONObject().put("type", "field").put("network", "udp").put("port", "53").put("outboundTag", "dns-out"))
         if (Store.flag(c, "lan", true)) rules.put(JSONObject().put("type", "field").put("outboundTag", "direct")
             .put("ip", JSONArray(listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "fc00::/7", "fe80::/10"))))

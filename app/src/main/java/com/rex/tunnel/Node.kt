@@ -44,7 +44,7 @@ class Node {
         if (type in DNS) return "(SSH · " + DNS[type] + ")"
         val t = mapOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks")[type] ?: type
         val n = if (net == "tcp" || net == "raw") "" else " " + net.uppercase()
-        val s = when (sec) { "tls" -> " + TLS"; "reality" -> " + Reality"; else -> "" }
+        val s = when (sec) { "tls" -> " + TLS"; "reality" -> " + Reality"; else -> if (type == "vless" || type == "trojan") " · no TLS" else "" }
         return "($t$n$s)"
     }
 
@@ -161,6 +161,17 @@ class Node {
         val o = JSONObject().put("tag", "proxy").put("protocol", if (type == "ss") "shadowsocks" else type).put("settings", s).put("streamSettings", st)
         if (mux && flow.isEmpty() && net != "xhttp") o.put("mux", JSONObject().put("enabled", true).put("concurrency", 8).put("xudpConcurrency", 16).put("xudpProxyUDP443", "reject"))
         return o
+    }
+
+    /** VLESS / Trojan without TLS or Reality: Xray 26 refuses these to a public address, so they go through a local forwarder. */
+    val plain: Boolean get() = (type == "vless" || type == "trojan") && sec == "none"
+
+    /** The same config, aimed at a local forwarder (127.0.0.1:p) that passes the bytes to the real server. */
+    fun viaLocal(p: Int): Node {
+        val n = parse(toLink()) ?: return this
+        if (n.host.isEmpty() && n.net != "tcp" && n.net != "grpc") n.host = addr
+        n.addr = "127.0.0.1"; n.port = p
+        return n
     }
 
     fun toJson(): JSONObject = JSONObject().put("link", toLink())
