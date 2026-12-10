@@ -295,6 +295,9 @@ class MainActivity : AppCompatActivity() {
             Item("＋", "Hysteria2 (manual)", C.accent) { manual("hy2") },
             Item("＋", "WireGuard (manual)", C.accent) { manual("wg") },
             Item("＋", "UDP Custom (manual)", C.accent) { manual("udp") },
+            Item("＋", "SSH · SlowDNS (manual)", C.accent) { manual("dnstt") },
+            Item("＋", "SSH · VayDNS (manual)", C.accent) { manual("vay") },
+            Item("＋", "SSH · Slipstream (manual)", C.accent) { manual("slip") },
             Item("⚡", "Ping all in this tab", C.gold) { pingAll() },
         ))
     }

@@ -80,6 +80,8 @@ class EditActivity : AppCompatActivity() {
         g("wgip")?.let { n.wgIp = it }
         g("psk")?.let { n.psk = it }
         g("mtu")?.toIntOrNull()?.let { n.mtu = it }
+        g("ns")?.let { n.ns = it }
+        g("res")?.let { n.res = it.ifEmpty { "1.1.1.1:53" } }
     }
 
     private fun field(k: String, title: String, v: String, num: Boolean = false, hint: String = "") {
@@ -106,7 +108,7 @@ class EditActivity : AppCompatActivity() {
     private fun draw() {
         pane.removeAllViews()
         f.clear()
-        choice("Protocol", listOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks", "hy2" to "Hysteria2", "wg" to "WireGuard", "udp" to "UDP Custom"), n.type) {
+        choice("Protocol", listOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks", "hy2" to "Hysteria2", "wg" to "WireGuard", "udp" to "UDP Custom", "dnstt" to "SSH · SlowDNS", "vay" to "SSH · VayDNS", "slip" to "SSH · Slipstream"), n.type) {
             val def = mapOf("wg" to 51820, "udp" to 36712)
             if (n.port == (def[n.type] ?: 443)) n.port = def[it] ?: 443
             n.type = it
@@ -114,7 +116,7 @@ class EditActivity : AppCompatActivity() {
         field("name", "Remarks", n.name, hint = "My server")
         field("addr", "Address", n.addr, hint = "vpn.example.com")
         field("port", "Port", n.port.toString(), true)
-        if (n.type == "hy2" || n.type == "wg" || n.type == "udp") { drawUdp(); return }
+        if (n.type == "hy2" || n.type == "wg" || n.type == "udp" || n.type in Node.DNS) { drawUdp(); return }
         when (n.type) {
             "vless" -> { field("id", "UUID", n.id); field("flow", "Flow (empty or xtls-rprx-vision)", n.flow) }
             "vmess" -> { field("id", "UUID", n.id); field("method", "Security (auto, aes-128-gcm, chacha20-poly1305, none)", n.method.ifEmpty { "auto" }) }
@@ -160,6 +162,11 @@ class EditActivity : AppCompatActivity() {
             field("pcs", "Certificate pin SHA-256 (self-signed server)", n.pcs)
         } else if (n.type == "udp") {
             field("id", "Username:password", n.id, hint = "user:password")
+        } else if (n.type in Node.DNS) {
+            field("id", "SSH username:password", n.id, hint = "user:password")
+            field("ns", "Tunnel domain (NS)", n.ns, hint = "t.example.com")
+            if (n.type != "slip") field("pbk", "Public key", n.pbk)
+            field("res", "DNS resolver", n.res, hint = "1.1.1.1:53")
         } else {
             field("id", "Private key", n.id)
             field("wgip", "Address (e.g. 10.66.0.2/32)", n.wgIp)
@@ -185,11 +192,14 @@ class EditActivity : AppCompatActivity() {
 
     private fun save() {
         read()
+        if (n.type in Node.DNS && n.addr.isEmpty()) n.addr = n.ns
         if (n.addr.isEmpty()) { msg.text = "Write the server address"; return }
         if (n.port !in 1..65535) { msg.text = "Port must be 1 to 65535"; return }
         if (n.id.isEmpty()) { msg.text = when (n.type) { "vless", "vmess" -> "Write the UUID"; "wg" -> "Write the private key"; else -> "Write the password" }; return }
         if (n.type == "wg" && (n.pbk.isEmpty() || n.wgIp.isEmpty())) { msg.text = "Write the address and the peer public key"; return }
-        if (n.type == "udp" && !n.id.contains(':')) { msg.text = "Write username:password"; return }
+        if ((n.type == "udp" || n.type in Node.DNS) && !n.id.contains(':')) { msg.text = "Write username:password"; return }
+        if (n.type in Node.DNS && n.ns.isEmpty()) { msg.text = "Write the tunnel domain"; return }
+        if ((n.type == "dnstt" || n.type == "vay") && n.pbk.isEmpty()) { msg.text = "Write the public key"; return }
         if ((n.sni != origSni && !own(n.sni, n.addr)) || (n.host != origHost && !own(n.host, n.addr))) {
             msg.text = "Host and SNI can only be your own server (" + n.addr + " or a name under the same domain)"; return
         }

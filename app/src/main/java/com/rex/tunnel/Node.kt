@@ -9,7 +9,7 @@ import java.net.URLEncoder
 
 /** One server config: VLESS, VMess, Trojan, Shadowsocks, Hysteria2 or WireGuard (all run by the Xray core). */
 class Node {
-    var type = "vless"          // vless | vmess | trojan | ss | hy2 | wg | udp (UDP Custom)
+    var type = "vless"          // vless | vmess | trojan | ss | hy2 | wg | udp (UDP Custom) | dnstt | vay | slip (SSH over a DNS tunnel)
     var name = ""
     var addr = ""
     var port = 443
@@ -34,11 +34,14 @@ class Node {
     var wgIp = ""               // wg: this phone's tunnel address, e.g. 10.66.0.2/32
     var psk = ""                // wg: preshared key
     var mtu = 1420              // wg
+    var ns = ""                 // dns tunnels: the tunnel domain (NS)
+    var res = "1.1.1.1:53"      // dns tunnels: the DNS resolver
 
     val label: String get() {
         if (type == "hy2") return "(Hysteria2" + (if (hop.isNotEmpty()) " + hop" else "") + ")"
         if (type == "wg") return "(WireGuard)"
         if (type == "udp") return "(UDP Custom)"
+        if (type in DNS) return "(SSH · " + DNS[type] + ")"
         val t = mapOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks")[type] ?: type
         val n = if (net == "tcp" || net == "raw") "" else " " + net.uppercase()
         val s = when (sec) { "tls" -> " + TLS"; "reality" -> " + Reality"; else -> "" }
@@ -62,6 +65,11 @@ class Node {
             if (obfs.isNotEmpty()) { q["obfs"] = "salamander"; q["obfs-password"] = obfs }
             val ui = id.split(':').joinToString(":") { enc(it) }
             return "hysteria2://$ui@${hostPart()}:$port" + (if (hop.isNotEmpty()) ",$hop" else "") + "/?" + q.entries.joinToString("&") { it.key + "=" + enc(it.value) } + "#$nm"
+        }
+        if (type in DNS) {
+            val ui = id.split(':').joinToString(":") { enc(it) }
+            val q = "ns=" + enc(ns) + "&res=" + enc(res) + (if (pbk.isNotEmpty()) "&pubkey=" + enc(pbk) else "")
+            return "rexdns://$type/$ui@${hostPart()}?$q#$nm"
         }
         if (type == "udp") {
             val ui = id.split(':').joinToString(":") { enc(it) }
@@ -176,6 +184,8 @@ class Node {
                     link.startsWith("ss://") -> ss(link)
                     link.startsWith("hysteria2://") || link.startsWith("hy2://") -> hy2(link)
                     link.startsWith("wireguard://") || link.startsWith("wg://") -> wg(link)
+                    link.startsWith("slipnet://") -> slipnet(link)
+                    link.startsWith("rexdns://") -> rexdns(link)
                     link.startsWith("udpcustom://") -> udpLine(link.substringAfter("://").substringBefore('#'), dec(link.substringAfter('#', "")))
                     !link.contains("://") && link.contains('@') -> udpLine(link, "")
                     else -> null
@@ -271,6 +281,44 @@ class Node {
             n.mtu = q("mtu").toIntOrNull() ?: 1420
             if (n.id.isEmpty() || n.pbk.isEmpty()) return null
             return n
+        }
+
+        /** SSH over SlowDNS (DNSTT), VayDNS or Slipstream. */
+        val DNS = linkedMapOf("dnstt" to "SlowDNS", "vay" to "VayDNS", "slip" to "Slipstream")
+
+        /** slipnet:// link from ReXUI / SlipGate (base64 of fields joined by |): the SSH-over-DNS kinds. */
+        private fun slipnet(link: String): Node? {
+            val f = (b64(link.substringAfter("://").substringBefore('#')) ?: return null).split('|')
+            if (f.size < 20) return null
+            val n = Node()
+            n.type = when (f[2]) { "slipstream" -> "slip"; "vaydns" -> "vay"; "dnstt" -> "dnstt"; else -> return null }
+            if (!f[1].endsWith("_ssh")) return null
+            n.ns = f[3]
+            n.res = f[4].split(':').take(2).joinToString(":").ifEmpty { "1.1.1.1:53" }
+            n.pbk = f[11]
+            n.id = f[12] + ":" + f[13]
+            n.addr = f[19].ifEmpty { f[3] }
+            n.port = f[17].toIntOrNull() ?: 22
+            n.name = f[12] + " · " + DNS[n.type]
+            if (n.ns.isEmpty() || f[12].isEmpty()) return null
+            return n
+        }
+
+        /** Our own link: rexdns://dnstt/user:pass@server?ns=&res=&pubkey=#name */
+        private fun rexdns(link: String): Node? {
+            val u = Uri.parse(link)
+            val n = Node()
+            n.type = u.host ?: return null
+            if (n.type !in DNS) return null
+            val rest = (u.encodedPath ?: "").trimStart('/')
+            val at = rest.lastIndexOf('@')
+            if (at < 0) return null
+            n.id = rest.substring(0, at).split(':').joinToString(":") { dec(it) }
+            n.addr = dec(rest.substring(at + 1))
+            fun q(k: String) = u.getQueryParameter(k) ?: ""
+            n.ns = q("ns"); n.res = q("res").ifEmpty { "1.1.1.1:53" }; n.pbk = q("pubkey")
+            n.name = dec(u.encodedFragment)
+            return if (n.ns.isEmpty()) null else n
         }
 
         /** UDP Custom (HTTP Custom format): host:1-65535@user:pass, or host:36712@user:pass. */
