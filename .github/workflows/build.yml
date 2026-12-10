@@ -85,9 +85,10 @@ jobs:
           TC=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
           for a in arm64-v8a:aarch64-linux-android:aarch64-linux-android26 armeabi-v7a:armv7-linux-androideabi:armv7a-linux-androideabi26; do
             abi=${a%%:*}; r=${a#*:}; t=${r%%:*}; cl=${r#*:}
-            export CC=$TC/$cl-clang AR=$TC/llvm-ar   # slipstream-ffi builds its own C files with $CC
+            export CC=$TC/$cl-clang AR=$TC/llvm-ar RUST_ANDROID_GRADLE_CC=$TC/$cl-clang RUST_ANDROID_GRADLE_AR=$TC/llvm-ar   # slipstream-ffi builds its own C files with these
             # 1st pass builds the vendored OpenSSL; picoquic's CMake (NDK toolchain) can not find it by itself,
             # so the 2nd pass names the files directly.
+            echo "C compiler for $abi: $CC"; $CC --version | head -1
             ANDROID_ABI=$abi cargo ndk -t $abi -P 26 build --release -p slipstream-client --features openssl-vendored,picoquic-minimal-build >/dev/null 2>&1 || true
             OD=$(dirname $(find target/$t/release/build -path '*openssl-sys*' -name libcrypto.a | head -1))/..
             echo "OpenSSL for $abi: $OD"; ls $OD/lib* $OD/include | head
