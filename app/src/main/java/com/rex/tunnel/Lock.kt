@@ -73,8 +73,44 @@ object Lock {
         return nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
+    /** This APK is the original build (same signing certificate as the official release). Empty SIG (debug build) = not checked. */
+    fun original(c: Context): Boolean {
+        val want = BuildConfig.SIG.uppercase()
+        if (want.isEmpty()) return true
+        return try {
+            val pi = c.packageManager.getPackageInfo(c.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+            val si = pi.signingInfo ?: return false
+            val certs = if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+            certs.any { MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString("") { b -> "%02X".format(b) } == want }
+        } catch (e: Throwable) { false }
+    }
+
+    private fun prop(k: String): String = try {
+        Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, k) as? String ?: ""
+    } catch (e: Throwable) { "" }
+
+    private val CLONERS = listOf("com.lbe.parallel", "parallel", "com.excelliance", "dualspace", "multiaccount", "multiple", "virtual", "vmos", "sandbox",
+        "com.vphonegaga", "io.va.exposed", "com.f1player", "x8zs", "twoaccounts", "clone", "island", "shelter", "app.greyshirts")
+
+    /** Running inside an app cloner / virtual space (VMOS, Parallel Space, Dual Space…) or an emulator. */
+    fun virtual(c: Context): String? {
+        val dd = c.applicationInfo.dataDir ?: ""
+        val ok = Regex("^/data/(user|user_de)/\\d+/" + Regex.escape(c.packageName) + "$").matches(dd) || dd == "/data/data/" + c.packageName ||
+            Regex("^/mnt/expand/[^/]+/user/\\d+/" + Regex.escape(c.packageName) + "$").matches(dd)
+        if (!ok) return "a cloned / virtual app space"
+        val fp = (Build.FINGERPRINT + " " + Build.MODEL + " " + Build.PRODUCT + " " + Build.HARDWARE + " " + Build.BRAND).lowercase()
+        if (listOf("vmos", "generic", "goldfish", "ranchu", "vbox", "emulator", "sdk_gphone", "bluestacks", "nox", "ttvm", "andy", "genymotion").any { fp.contains(it) }) return "a virtual phone / emulator"
+        if (prop("ro.kernel.qemu") == "1" || prop("ro.boot.qemu") == "1" || prop("ro.vmos.simplest.rom").isNotEmpty() || prop("init.svc.qemud").isNotEmpty()) return "a virtual phone / emulator"
+        if (listOf("/data/.bluestacks.prop", "/system/bin/nox-prop", "/system/lib/libvmos.so", "/system/bin/ldinit", "/dev/socket/qemud").any { File(it).exists() }) return "a virtual phone / emulator"
+        val me = c.packageName
+        if (CLONERS.any { dd.contains(it, true) && !me.contains(it, true) }) return "a cloned / virtual app space"
+        return null
+    }
+
     /** null = allowed, else why this locked config may not run here. */
     fun check(c: Context, o: JSONObject): String? {
+        if (!original(c)) return "This config only runs in the original ReX Tunnel app"
+        if (o.optBoolean("vm")) virtual(c)?.let { return "This config does not run in $it" }
         val exp = o.optLong("exp", 0)
         if (exp > 0 && System.currentTimeMillis() > exp) return "This config expired on " + java.text.DateFormat.getDateInstance().format(java.util.Date(exp))
         val hw = o.optString("hw").trim()
@@ -86,7 +122,8 @@ object Lock {
     }
 
     fun rules(o: JSONObject): List<String> {
-        val l = mutableListOf("Server details hidden")
+        val l = mutableListOf("Server details hidden", "Original app only")
+        if (o.optBoolean("vm")) l.add("No virtual / cloned apps")
         if (o.optString("hw").isNotEmpty()) l.add("Locked to device")
         if (o.optLong("exp") > 0) l.add("Expires " + java.text.DateFormat.getDateInstance().format(java.util.Date(o.optLong("exp"))))
         if (o.optBoolean("root")) l.add("No rooted phones")

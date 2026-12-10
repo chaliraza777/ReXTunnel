@@ -76,7 +76,8 @@ class SettingsActivity : Base() {
     }
 
     /** This phone's addresses on Wi-Fi / hotspot (what other devices type as the proxy). */
-    private fun myIps(): List<String> = try {
+    private fun myIps(): List<String> = Core.hotspotIps()
+    private fun oldIps(): List<String> = try {
         java.net.NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback && !it.name.startsWith("tun") && !it.name.startsWith("rmnet") && !it.name.startsWith("ccmni") }
             .flatMap { i -> i.inetAddresses.toList().filterIsInstance<java.net.Inet4Address>().map { it.hostAddress ?: "" } }.filter { it.isNotEmpty() }.distinct()
     } catch (e: Exception) { listOf() }
@@ -152,6 +153,10 @@ class SettingsActivity : Base() {
             .setNegativeButton("Cancel", null).show()
     }
 
+    private fun copy(t: String) {
+        (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("proxy", t)); toast("Copied: " + t.lineSequence().first())
+    }
+
     private fun draw() {
         pane.removeAllViews()
         sec("General")
@@ -185,8 +190,13 @@ class SettingsActivity : Base() {
         txt("http", "10809", "HTTP proxy port", true)
         if (Store.flag(this, "share", false)) {
             val ips = myIps()
-            row(if (ips.isEmpty()) "Turn on the hotspot" else "Set on the other device", if (ips.isEmpty()) "No hotspot / Wi-Fi address found yet"
-                else ips.joinToString("\n") { "HTTP proxy  $it : " + Store.str(this, "http", "10809") + "\nSOCKS5  $it : " + Store.str(this, "socks", "10808") }, null) { draw() }
+            if (ips.isEmpty()) row("Turn on the hotspot", "No hotspot / Wi-Fi address found yet (tap to check again)", null) { draw() }
+            for (ip in ips) {
+                val h = ip + ":" + Store.str(this, "http", "10809"); val so = ip + ":" + Store.str(this, "socks", "10808")
+                row("HTTP proxy  ·  $h", "Tap to copy", null) { copy(h) }
+                row("SOCKS5  ·  $so", "Tap to copy", null) { copy(so) }
+                row("Copy both", "For sending to the other device", null) { copy("HTTP proxy: $h\nSOCKS5: $so") }
+            }
             row("Note", "Reconnect the VPN after changing these. Works while the VPN is connected.", null) { }
         }
         sec("Network")

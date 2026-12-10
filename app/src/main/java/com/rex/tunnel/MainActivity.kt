@@ -56,6 +56,23 @@ class MainActivity : Base() {
     private var lastTx = -1L
 
     private val scan = registerForActivityResult(ScanContract()) { r -> r.contents?.let { importText(it) } }
+    private val openFile = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { u -> u?.let { readUri(it) } }
+    private var pendingSave = ""
+    private val saveFile = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")) { u ->
+        if (u != null) try { contentResolver.openOutputStream(u)?.use { it.write(pendingSave.toByteArray()) }; toast("Saved") } catch (e: Exception) { toast("Could not save: " + (e.message ?: "")) }
+    }
+
+    /** A config file (txt, conf, rext…) from the file picker, "Open with" or a share. */
+    private fun readUri(u: android.net.Uri) {
+        val t = try { contentResolver.openInputStream(u)?.use { String(it.readBytes().take(2_000_000).toByteArray(), Charsets.UTF_8) } } catch (e: Exception) { null }
+        if (t.isNullOrBlank()) { toast("Could not read the file"); return }
+        importText(t)
+    }
+
+    private fun saveText(name: String, text: String) {
+        pendingSave = text
+        saveFile.launch(name.replace(Regex("[^A-Za-z0-9 ._-]"), "").trim().ifEmpty { "config" } + ".txt")
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -255,6 +272,8 @@ class MainActivity : Base() {
         add("sort", "Sort by ping") { sortByPing() }
         if (g != null) add("refresh", "Update subscription") { update(g) }
         add("link", "Add subscription") { addSub() }
+        add("log", "Import from file") { openFile.launch(arrayOf("*/*")) }
+        add("share", "Export this tab to file") { if (list.isEmpty()) toast("No configs here") else saveText(Store.groups(this).firstOrNull { it.id == Store.tab }?.name ?: "configs", list.mapNotNull { it.node?.toLink() ?: it.link }.joinToString("\n")) }
         add("trash", "Delete configs that failed", C.red) { deleteFailed() }
         pw.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
         pw.elevation = dp(12).toFloat()
@@ -392,6 +411,9 @@ class MainActivity : Base() {
 
     /** Links shared to the app (or opened from a browser). */
     private fun handleIntent(i: Intent?) {
+        val stream = if (i?.action == Intent.ACTION_SEND) @Suppress("DEPRECATION") (i.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)) else null
+        if (stream != null) { readUri(stream); return }
+        if (i?.action == Intent.ACTION_VIEW && (i.data?.scheme == "content" || i.data?.scheme == "file")) { i.data?.let { readUri(it) }; return }
         when (i?.action) {
             CONNECT -> { if (Core.state == Core.OFF) toggle(); return }
             TOGGLE -> { toggle(); return }
@@ -493,7 +515,7 @@ class MainActivity : Base() {
 
     private fun importText(t: String) {
         val s = t.trim()
-        if (s.startsWith("http://") || s.startsWith("https://")) { addSub(s); return }
+        if ((s.startsWith("http://") && Node.parse(s) == null) || s.startsWith("https://")) { addSub(s); return }
         val nodes = Node.parseMany(s)
         if (nodes.isEmpty()) { toast("No config found (vless, vmess, trojan, ss, hysteria2, wireguard)"); return }
         val g = "default"
@@ -515,10 +537,13 @@ class MainActivity : Base() {
             Item("link", "Add subscription") { addSub() },
             Item("paste", "Import from clipboard") { importClipboard() },
             Item("qr", "Scan QR code") { scanQr() },
+            Item("log", "Import from file") { openFile.launch(arrayOf("*/*")) },
             Item("plus", "VLESS (manual)", C.accent) { manual("vless") },
             Item("plus", "VMess (manual)", C.accent) { manual("vmess") },
             Item("plus", "Trojan (manual)", C.accent) { manual("trojan") },
             Item("plus", "Shadowsocks (manual)", C.accent) { manual("ss") },
+            Item("plus", "SOCKS5 (manual)", C.accent) { manual("socks") },
+            Item("plus", "HTTP proxy (manual)", C.accent) { manual("http") },
             Item("plus", "Hysteria2 (manual)", C.accent) { manual("hy2") },
             Item("plus", "WireGuard (manual)", C.accent) { manual("wg") },
             Item("plus", "UDP Custom (manual)", C.accent) { manual("udp") },
@@ -634,6 +659,7 @@ class MainActivity : Base() {
             Item("qr", "Show QR") { showQr(link) },
             Item("share", "Share") { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null)) },
         )
+        items.add(Item("log", "Save to file") { saveText(n?.name ?: "config", link) })
         if (n != null && !n.locked) items.add(Item("lock", "Export locked config", C.amber) { exportLocked(n) })
         if (n?.locked == true) items.add(Item("info", "Lock rules") { lockInfo(n) })
         sheet(n?.name ?: "", items)
@@ -666,8 +692,10 @@ class MainActivity : Base() {
             col.addView(b); return b
         }
         cb("Hide server details (always on)", true).isEnabled = false
+        cb("Original app only: no modded / re-signed APK (always on)", true).isEnabled = false
         val root = cb("Block rooted phones")
         val snf = cb("Block packet sniffers (HttpCanary, PCAPdroid…)")
+        val vm = cb("Block virtual apps (VMOS, Parallel Space, emulators)")
         val lg = cb("Hide logs")
         val wf = cb("Mobile data only (block Wi-Fi)")
         val hwB = cb("Lock to device ID")
@@ -687,6 +715,7 @@ class MainActivity : Base() {
                 val o = org.json.JSONObject().put("l", n.toLink()).put("v", 1)
                 if (root.isChecked) o.put("root", true)
                 if (snf.isChecked) o.put("snf", true)
+                if (vm.isChecked) o.put("vm", true)
                 if (lg.isChecked) o.put("log", true)
                 if (wf.isChecked) o.put("wifi", true)
                 if (hwB.isChecked && hw.text.isNotBlank()) o.put("hw", hw.text.toString().uppercase().replace(" ", ""))
@@ -697,6 +726,7 @@ class MainActivity : Base() {
                     Item("copy", "Copy locked link") { copyText(blob) },
                     Item("qr", "Show QR") { showQr(blob) },
                     Item("share", "Share") { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, blob), null)) },
+                    Item("log", "Save to file") { saveText(n.name + " locked", blob) },
                 ))
             }.setNegativeButton("Cancel", null).show()
     }
@@ -837,7 +867,10 @@ class MainActivity : Base() {
             val t = label(s, 12f, col)
             t.typeface = android.graphics.Typeface.MONOSPACE
             t.setPadding(0, dp(5), 0, dp(5))
-            t.setTextIsSelectable(true)
+            if (s.contains("Proxy tethering ·")) {
+                t.setTextColor(C.accent)
+                t.setOnClickListener { copyText(s.substringAfter("Proxy tethering · ").replace(" · ", "\n")); toast("Proxy copied") }
+            } else t.setTextIsSelectable(true)
             return t
         }
     }

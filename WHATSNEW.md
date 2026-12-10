@@ -1,12 +1,6 @@
-- Ping now works for SlowDNS, VayDNS, Slipstream, V2Ray + DNS and UDP Custom too (the engine starts for a moment, 2 at a time)
-- Logs: ⚡ button next to copy = continuous ping on / off (every 2 s, written in the log like "[ping] Reply … time=230ms")
-- Top bar ping button = ping all configs
-- Edit screen: paste icon at the top (HTTP Custom style). On V2Ray + DNS a vless:// link fills the UUID; any other link loads the whole config; a UUID or public key is pasted into its box
-- DNS speed:
-  - Several resolvers (tap the chips to add / remove)
-  - Parallel tunnels (1–4) for SlowDNS, VayDNS and V2Ray + DNS: Xray spreads connections over them
-  - Slipstream uses all resolvers at once (multipath)
-  - Fast engine for SlowDNS / V2Ray + DNS (VayDNS in dnstt mode, same server) with query length
-  - VayDNS tuned for far resolvers (1.5 s query wait, 200 workers, bigger queues)
-  - V2Ray + DNS Mux 16 streams
-- Fixes: data usage saving is safe while pinging; the connected DNS config is pinged through the tunnel (no second login)
+- Import from file (＋ menu and ⋮ menu), "Open with" for .txt files, and links (vless://, rext://…) open the app straight from Telegram / browser
+- Save to file: any config (share sheet), locked configs, or the whole tab (⋮ → Export this tab to file)
+- New protocols: SOCKS5 and HTTP proxy (with optional login and TLS), for your panel's Mixed SOCKS/HTTP inbound
+- VLESS Encryption (ReXUI's VLESS Encryption) and XHTTP extra now work from links and the editor
+- Proxy tethering: tap to copy the HTTP / SOCKS5 address in Settings, and it is shown in the logs on connect (tap the line to copy)
+- Locked configs: always need the original app (a modded / re-signed APK can't open them), new lock "Block virtual apps (VMOS, Parallel Space, emulators)"

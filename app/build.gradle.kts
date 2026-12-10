@@ -15,6 +15,7 @@ android {
         versionCode = 100 + vc
         versionName = "0.1.$vc"
         buildConfigField("String", "LOCK_KEY", "\"" + (System.getenv("RX_LOCK") ?: "rextunnel-dev") + "\"")
+        buildConfigField("String", "SIG", "\"" + (System.getenv("RX_SIG") ?: "") + "\"")
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     signingConfigs {

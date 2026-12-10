@@ -97,6 +97,11 @@ class TunService : VpnService() {
             if (!c.isRunning) throw Exception("Xray did not start")
             Core.go(Core.ON)
             Core.log("Connected")
+            if (Store.flag(this, "share", false)) {
+                val ips = Core.hotspotIps()
+                if (ips.isEmpty()) Core.log("Proxy tethering on: turn on the hotspot, then see Settings → Proxy tethering")
+                else for (ip in ips) Core.log("Proxy tethering · HTTP " + ip + ":" + Store.str(this, "http", "10809") + " · SOCKS5 " + ip + ":" + Store.str(this, "socks", "10808"))
+            }
             foreground("Connected · " + n.name)
             profId = p?.id ?: ""
             QuickTile.refresh(this)

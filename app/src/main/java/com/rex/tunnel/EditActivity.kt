@@ -71,6 +71,7 @@ class EditActivity : Base() {
         g("id")?.let { n.id = it }
         g("method")?.let { n.method = it }
         g("flow")?.let { n.flow = it }
+        g("venc")?.let { n.venc = it.ifEmpty { "none" } }
         g("path")?.let { n.path = it }
         g("host")?.let { n.host = it }
         g("sni")?.let { n.sni = it }
@@ -165,8 +166,8 @@ class EditActivity : Base() {
     private fun draw() {
         pane.removeAllViews()
         f.clear()
-        choice("Protocol", listOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks", "hy2" to "Hysteria2", "wg" to "WireGuard", "udp" to "UDP Custom", "dnstt" to "SSH · SlowDNS (DNSTT)", "vay" to "SSH · VayDNS", "slip" to "SSH · Slipstream", "v2dns" to "V2Ray + DNS"), n.type) {
-            val def = mapOf("wg" to 51820, "udp" to 36712)
+        choice("Protocol", listOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks", "socks" to "SOCKS5", "http" to "HTTP proxy", "hy2" to "Hysteria2", "wg" to "WireGuard", "udp" to "UDP Custom", "dnstt" to "SSH · SlowDNS (DNSTT)", "vay" to "SSH · VayDNS", "slip" to "SSH · Slipstream", "v2dns" to "V2Ray + DNS"), n.type) {
+            val def = mapOf("wg" to 51820, "udp" to 36712, "socks" to 1080, "http" to 8080)
             if (n.port == (def[n.type] ?: 443)) n.port = def[it] ?: 443
             n.type = it
         }
@@ -176,12 +177,13 @@ class EditActivity : Base() {
         field("port", "Port", n.port.toString(), true)
         if (n.type == "hy2" || n.type == "wg" || n.type == "udp") { drawUdp(); return }
         when (n.type) {
-            "vless" -> { field("id", "UUID", n.id); field("flow", "Flow (empty or xtls-rprx-vision)", n.flow) }
+            "vless" -> { field("id", "UUID", n.id); field("flow", "Flow (empty or xtls-rprx-vision)", n.flow); field("venc", "Encryption (none, or the VLESS Encryption key from your panel)", n.venc.ifEmpty { "none" }) }
+            "socks", "http" -> { field("id", "Username:password (empty = no login)", n.id, hint = "user:password"); choice("Security", listOf("none" to "None", "tls" to "TLS"), n.sec) { n.sec = it }; if (n.sec == "tls") field("sni", "SNI (your server, empty = address)", n.sni) }
             "vmess" -> { field("id", "UUID", n.id); field("method", "Security (auto, aes-128-gcm, chacha20-poly1305, none)", n.method.ifEmpty { "auto" }) }
             "trojan" -> field("id", "Password", n.id)
             "ss" -> { field("method", "Method", n.method); field("id", "Password", n.id) }
         }
-        if (n.type != "ss") {
+        if (n.type !in setOf("ss", "socks", "http")) {
             choice("Transport", listOf("tcp" to "TCP", "ws" to "WebSocket", "grpc" to "gRPC", "xhttp" to "XHTTP", "httpupgrade" to "HTTPUpgrade"), n.net) { n.net = it }
             if (n.net != "tcp") {
                 field("path", if (n.net == "grpc") "Service name" else "Path", n.path, hint = if (n.net == "grpc") "grpc" else "/")
@@ -310,7 +312,7 @@ class EditActivity : Base() {
         if (n.type in Node.TUNNELS) { n.addr = n.ns; if (n.port !in 1..65535) n.port = 22 }
         if (n.addr.isEmpty()) { msg.text = "Write the server address"; return }
         if (n.port !in 1..65535) { msg.text = "Port must be 1 to 65535"; return }
-        if (n.id.isEmpty()) { msg.text = when (n.type) { "vless", "vmess", "v2dns" -> "Write the UUID"; "wg" -> "Write the private key"; else -> "Write the password" }; return }
+        if (n.id.isEmpty() && n.type !in setOf("socks", "http")) { msg.text = when (n.type) { "vless", "vmess", "v2dns" -> "Write the UUID"; "wg" -> "Write the private key"; else -> "Write the password" }; return }
         if (n.type == "wg" && (n.pbk.isEmpty() || n.wgIp.isEmpty())) { msg.text = "Write the address and the peer public key"; return }
         if ((n.type == "udp" || n.type in Node.DNS) && !n.id.contains(':')) { msg.text = "Write username:password"; return }
         if (n.type in Node.TUNNELS && n.ns.isEmpty()) { msg.text = "Write the tunnel domain"; return }

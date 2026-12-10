@@ -32,7 +32,7 @@ object Core {
     /** Locked config running: these words are hidden in the log; quiet = only short status lines. */
     @Volatile var mask: List<String> = listOf()
     @Volatile var quiet = false
-    private val QUIET_OK = listOf("Connected", "Connecting", "Disconnected", "Reconnect", "Connection lost", "Ping", "Locked", "Note", "VPN permission", "No config", "Starting", "[ping]")
+    private val QUIET_OK = listOf("Connected", "Connecting", "Disconnected", "Reconnect", "Connection lost", "Ping", "Locked", "Note", "VPN permission", "No config", "Starting", "[ping]", "Proxy tethering")
 
     fun log(s0: String) {
         if (quiet && QUIET_OK.none { s0.startsWith(it) }) return
@@ -58,6 +58,12 @@ object Core {
     @Volatile var sessTx = 0L
     @Volatile var livePing = -1
     @Volatile var live = false
+
+    /** This phone's addresses on Wi-Fi / hotspot (what other devices type as the proxy). */
+    fun hotspotIps(): List<String> = try {
+        java.net.NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback && !it.name.startsWith("tun") && !it.name.startsWith("rmnet") && !it.name.startsWith("ccmni") && !it.name.startsWith("dummy") }
+            .flatMap { i -> i.inetAddresses.toList().filterIsInstance<java.net.Inet4Address>().map { it.hostAddress ?: "" } }.filter { it.isNotEmpty() }.distinct()
+    } catch (e: Exception) { listOf() }
 
     fun dns(c: Context) = listOf(Store.str(c, "dns1", "1.1.1.1"), Store.str(c, "dns2", "1.0.0.1")).filter { it.isNotBlank() }
 

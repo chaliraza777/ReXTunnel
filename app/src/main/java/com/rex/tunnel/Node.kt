@@ -48,6 +48,8 @@ class Node {
     var authMode = false        // Slipstream: --authoritative
     var gso = false             // Slipstream: --gso
     var fast = false            // SlowDNS / V2Ray+DNS: run the VayDNS engine in dnstt-compatible mode (tunable, often faster)
+    var venc = "none"           // VLESS Encryption (ReXUI "VLESS Encryption"): "none" or the client key string
+    var extra = ""              // XHTTP extra (JSON, from the link)
     var par = 1                 // DNS tunnels: parallel tunnels (more resolvers / sessions, Xray spreads connections)
     /** All resolvers (the resolver box can hold several, comma separated). */
     val resList: List<String> get() = res.split(',', ' ', '\n').map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("1.1.1.1:53") }
@@ -58,9 +60,11 @@ class Node {
         if (type == "udp") return "(UDP Custom)"
         if (type in DNS) return "(SSH · " + DNS[type] + ")"
         if (type == "v2dns") return "(V2Ray + DNS)"
+        if (type == "socks") return "(SOCKS5" + (if (sec == "tls") " + TLS" else "") + ")"
+        if (type == "http") return "(HTTP proxy" + (if (sec == "tls") " + TLS" else "") + ")"
         val t = mapOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks")[type] ?: type
         val n = if (net == "tcp" || net == "raw") "" else " " + net.uppercase()
-        val s = when (sec) { "tls" -> " + TLS"; "reality" -> " + Reality"; else -> if (type == "vless" || type == "trojan") " · no TLS" else "" }
+        val s = when (sec) { "tls" -> " + TLS"; "reality" -> " + Reality"; else -> if (type == "vless" && venc != "none" && venc.isNotEmpty()) " + Encryption" else if (type == "vless" || type == "trojan") " · no TLS" else "" }
         return "($t$n$s)"
     }
 
@@ -112,12 +116,17 @@ class Node {
             q["mtu"] = mtu.toString()
             return "wireguard://${enc(id)}@${hostPart()}:$port?" + q.entries.joinToString("&") { it.key + "=" + enc(it.value) } + "#$nm"
         }
+        if (type == "socks" || type == "http") {
+            val q = if (sec == "tls") "?security=tls" + (if (sni.isNotEmpty()) "&sni=" + enc(sni) else "") else ""
+            val ui = if (id.isEmpty()) "" else if (type == "socks") Base64.encodeToString(id.toByteArray(), Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING) + "@" else id.split(':').joinToString(":") { enc(it) } + "@"
+            return "$type://$ui${hostPart()}:$port$q#$nm"
+        }
         if (type == "ss") {
             val ui = Base64.encodeToString("$method:$id".toByteArray(), Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING)
             return "ss://$ui@${hostPart()}:$port#$nm"
         }
         val q = LinkedHashMap<String, String>()
-        if (type == "vless") q["encryption"] = "none"
+        if (type == "vless") q["encryption"] = venc.ifEmpty { "none" }
         if (flow.isNotEmpty()) q["flow"] = flow
         q["security"] = sec
         if (sni.isNotEmpty()) q["sni"] = sni
@@ -132,6 +141,7 @@ class Node {
         if (host.isNotEmpty()) q["host"] = host
         if (net == "grpc") { if (path.isNotEmpty()) q["serviceName"] = path } else if (path.isNotEmpty()) q["path"] = path
         if (mode.isNotEmpty()) q["mode"] = mode
+        if (extra.isNotEmpty()) q["extra"] = extra
         val qs = q.entries.joinToString("&") { it.key + "=" + enc(it.value) }
         return "$type://${enc(id)}@${hostPart()}:$port?$qs#$nm"
     }
@@ -170,7 +180,8 @@ class Node {
         }
         val s = JSONObject().put("address", addr).put("port", port)
         when (type) {
-            "vless" -> { s.put("id", id).put("encryption", "none"); if (flow.isNotEmpty()) s.put("flow", flow) }
+            "vless" -> { s.put("id", id).put("encryption", venc.ifEmpty { "none" }); if (flow.isNotEmpty()) s.put("flow", flow) }
+            "socks", "http" -> if (id.isNotEmpty()) s.put("user", id.substringBefore(':')).put("pass", id.substringAfter(':', ""))
             "vmess" -> s.put("id", id).put("security", method.ifEmpty { "auto" })
             "trojan" -> s.put("password", id)
             "ss" -> s.put("method", method).put("password", id)
@@ -180,7 +191,8 @@ class Node {
             "ws" -> st.put("wsSettings", JSONObject().put("path", path.ifEmpty { "/" }).put("host", host))
             "httpupgrade" -> st.put("httpupgradeSettings", JSONObject().put("path", path.ifEmpty { "/" }).put("host", host))
             "grpc" -> st.put("grpcSettings", JSONObject().put("serviceName", path).put("multiMode", mode == "multi"))
-            "xhttp" -> st.put("xhttpSettings", JSONObject().put("path", path.ifEmpty { "/" }).put("host", host).put("mode", mode.ifEmpty { "auto" }))
+            "xhttp" -> st.put("xhttpSettings", JSONObject().put("path", path.ifEmpty { "/" }).put("host", host).put("mode", mode.ifEmpty { "auto" })
+                .also { x -> if (extra.isNotEmpty()) try { x.put("extra", JSONObject(extra)) } catch (e: Exception) { } })
         }
         val name = sni.ifEmpty { host.ifEmpty { addr } }
         if (sec == "tls") {
@@ -195,12 +207,12 @@ class Node {
         }
         if (fragment) st.put("sockopt", JSONObject().put("dialerProxy", "fragment"))
         val o = JSONObject().put("tag", "proxy").put("protocol", if (type == "ss") "shadowsocks" else type).put("settings", s).put("streamSettings", st)
-        if (mux && flow.isEmpty() && net != "xhttp") o.put("mux", JSONObject().put("enabled", true).put("concurrency", 8).put("xudpConcurrency", 16).put("xudpProxyUDP443", "reject"))
+        if (mux && flow.isEmpty() && net != "xhttp" && type in setOf("vless", "vmess", "trojan")) o.put("mux", JSONObject().put("enabled", true).put("concurrency", 8).put("xudpConcurrency", 16).put("xudpProxyUDP443", "reject"))
         return o
     }
 
     /** VLESS / Trojan without TLS or Reality: Xray 26 refuses these to a public address, so they go through a local forwarder. */
-    val plain: Boolean get() = (type == "vless" || type == "trojan") && sec == "none"
+    val plain: Boolean get() = ((type == "vless" && venc.ifEmpty { "none" } == "none") || type == "trojan" || type == "socks" || type == "http") && sec == "none"
 
     /** The same config, aimed at a local forwarder (127.0.0.1:p) that passes the bytes to the real server. */
     fun viaLocal(p: Int): Node {
@@ -234,6 +246,7 @@ class Node {
                     link.startsWith("slipnet://") -> slipnet(link)
                     link.startsWith("rexdns://") -> rexdns(link)
                     link.startsWith("rext://") -> Lock.open(link)?.let { o -> parse(o.optString("l"))?.also { n -> if (n.locked) return null; n.lockBlob = link.substringBefore('#'); n.lock = o } }
+                    link.startsWith("socks://") || link.startsWith("socks5://") || link.startsWith("http://") -> proxy(link)
                     link.startsWith("udpcustom://") -> udpLine(link.substringAfter("://").substringBefore('#'), dec(link.substringAfter('#', "")))
                     !link.contains("://") && link.contains('@') -> udpLine(link, "")
                     else -> null
@@ -283,6 +296,25 @@ class Node {
             n.host = q("host")
             n.path = if (n.net == "grpc") q("serviceName") else q("path")
             n.mode = q("mode")
+            n.extra = q("extra")
+            if (n.type == "vless") n.venc = q("encryption").ifEmpty { "none" }
+            return n
+        }
+
+        /** socks://base64(user:pass)@host:port#name (v2rayNG), socks5://user:pass@…, http://user:pass@host:port#name */
+        private fun proxy(link: String): Node? {
+            val u = Uri.parse(link)
+            val n = Node()
+            n.type = if (u.scheme == "http") "http" else "socks"
+            n.addr = (u.host ?: return null).trim('[', ']')
+            if (u.port <= 0) return null
+            if (n.type == "http" && (u.path ?: "").trim('/').isNotEmpty()) return null   // a web / subscription link, not a proxy
+            n.port = u.port
+            val ui = u.encodedUserInfo ?: ""
+            n.id = if (ui.isEmpty()) "" else if (ui.contains(':')) ui.split(':').joinToString(":") { dec(it) } else (b64(dec(ui))?.takeIf { it.contains(':') } ?: dec(ui))
+            n.sec = if (u.getQueryParameter("security") == "tls") "tls" else "none"
+            n.sni = u.getQueryParameter("sni") ?: ""
+            n.name = dec(u.encodedFragment)
             return n
         }
 
