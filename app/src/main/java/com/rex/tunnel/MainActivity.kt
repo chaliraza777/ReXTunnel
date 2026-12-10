@@ -542,6 +542,7 @@ class MainActivity : Base() {
             Item("plus", "VMess (manual)", C.accent) { manual("vmess") },
             Item("plus", "Trojan (manual)", C.accent) { manual("trojan") },
             Item("plus", "Shadowsocks (manual)", C.accent) { manual("ss") },
+            Item("plus", "SSH TLS / WS (manual)", C.accent) { manual("ssh") },
             Item("plus", "SOCKS5 (manual)", C.accent) { manual("socks") },
             Item("plus", "HTTP proxy (manual)", C.accent) { manual("http") },
             Item("plus", "Hysteria2 (manual)", C.accent) { manual("hy2") },

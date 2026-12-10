@@ -27,7 +27,7 @@ class EditActivity : Base() {
         super.onCreate(savedInstanceState)
         pid = intent.getStringExtra("id")
         val p = pid?.let { id -> Store.profiles(this).firstOrNull { it.id == id } }
-        n = p?.node ?: Node().also { it.type = intent.getStringExtra("type") ?: "vless"; if (it.type == "trojan") it.sec = "tls"; if (it.type == "udp") it.port = 36712; if (it.type == "ss") it.method = "2022-blake3-aes-128-gcm"; if (it.type == "wg") it.port = 51820 }
+        n = p?.node ?: Node().also { it.type = intent.getStringExtra("type") ?: "vless"; if (it.type == "ssh") it.mode = "tls"; if (it.type == "trojan") it.sec = "tls"; if (it.type == "udp") it.port = 36712; if (it.type == "ss") it.method = "2022-blake3-aes-128-gcm"; if (it.type == "wg") it.port = 51820 }
         if (n.locked) { toast("Locked config: it can't be edited"); finish(); return }
         group = p?.group ?: (intent.getStringExtra("group") ?: "default")
         origSni = n.sni; origHost = n.host
@@ -166,7 +166,7 @@ class EditActivity : Base() {
     private fun draw() {
         pane.removeAllViews()
         f.clear()
-        choice("Protocol", listOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks", "socks" to "SOCKS5", "http" to "HTTP proxy", "hy2" to "Hysteria2", "wg" to "WireGuard", "udp" to "UDP Custom", "dnstt" to "SSH · SlowDNS (DNSTT)", "vay" to "SSH · VayDNS", "slip" to "SSH · Slipstream", "v2dns" to "V2Ray + DNS"), n.type) {
+        choice("Protocol", listOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks", "ssh" to "SSH (TLS / WS)", "socks" to "SOCKS5", "http" to "HTTP proxy", "hy2" to "Hysteria2", "wg" to "WireGuard", "udp" to "UDP Custom", "dnstt" to "SSH · SlowDNS (DNSTT)", "vay" to "SSH · VayDNS", "slip" to "SSH · Slipstream", "v2dns" to "V2Ray + DNS"), n.type) {
             val def = mapOf("wg" to 51820, "udp" to 36712, "socks" to 1080, "http" to 8080)
             if (n.port == (def[n.type] ?: 443)) n.port = def[it] ?: 443
             n.type = it
@@ -178,12 +178,17 @@ class EditActivity : Base() {
         if (n.type == "hy2" || n.type == "wg" || n.type == "udp") { drawUdp(); return }
         when (n.type) {
             "vless" -> { field("id", "UUID", n.id); field("flow", "Flow (empty or xtls-rprx-vision)", n.flow); field("venc", "Encryption (none, or the VLESS Encryption key from your panel)", n.venc.ifEmpty { "none" }) }
+            "ssh" -> {
+                field("id", "Username:password", n.id, hint = "user:password")
+                choice("Connection", Node.SSHMODES.map { it.key to it.value + when (it.key) { "tls" -> " (port 443)"; "wstls" -> " (port 443 / 2083)"; else -> " (port 80 / 8880)" } }, n.mode.takeIf { it in Node.SSHMODES } ?: "tls") { n.mode = it }
+                note("Goes straight to your server: its own name is used as SNI and Host. Easiest: import the rexssh:// link from your ReXUI panel.")
+            }
             "socks", "http" -> { field("id", "Username:password (empty = no login)", n.id, hint = "user:password"); choice("Security", listOf("none" to "None", "tls" to "TLS"), n.sec) { n.sec = it }; if (n.sec == "tls") field("sni", "SNI (your server, empty = address)", n.sni) }
             "vmess" -> { field("id", "UUID", n.id); field("method", "Security (auto, aes-128-gcm, chacha20-poly1305, none)", n.method.ifEmpty { "auto" }) }
             "trojan" -> field("id", "Password", n.id)
             "ss" -> { field("method", "Method", n.method); field("id", "Password", n.id) }
         }
-        if (n.type !in setOf("ss", "socks", "http")) {
+        if (n.type !in setOf("ss", "socks", "http", "ssh")) {
             choice("Transport", listOf("tcp" to "TCP", "ws" to "WebSocket", "grpc" to "gRPC", "xhttp" to "XHTTP", "httpupgrade" to "HTTPUpgrade"), n.net) { n.net = it }
             if (n.net != "tcp") {
                 field("path", if (n.net == "grpc") "Service name" else "Path", n.path, hint = if (n.net == "grpc") "grpc" else "/")
@@ -309,12 +314,13 @@ class EditActivity : Base() {
 
     private fun save() {
         read()
+        if (n.type == "ssh" && n.mode !in Node.SSHMODES) n.mode = "tls"
         if (n.type in Node.TUNNELS) { n.addr = n.ns; if (n.port !in 1..65535) n.port = 22 }
         if (n.addr.isEmpty()) { msg.text = "Write the server address"; return }
         if (n.port !in 1..65535) { msg.text = "Port must be 1 to 65535"; return }
         if (n.id.isEmpty() && n.type !in setOf("socks", "http")) { msg.text = when (n.type) { "vless", "vmess", "v2dns" -> "Write the UUID"; "wg" -> "Write the private key"; else -> "Write the password" }; return }
         if (n.type == "wg" && (n.pbk.isEmpty() || n.wgIp.isEmpty())) { msg.text = "Write the address and the peer public key"; return }
-        if ((n.type == "udp" || n.type in Node.DNS) && !n.id.contains(':')) { msg.text = "Write username:password"; return }
+        if ((n.type == "udp" || n.type == "ssh" || n.type in Node.DNS) && !n.id.contains(':')) { msg.text = "Write username:password"; return }
         if (n.type in Node.TUNNELS && n.ns.isEmpty()) { msg.text = "Write the tunnel domain"; return }
         if (n.type in Node.TUNNELS && n.type != "slip" && n.pbk.isEmpty()) { msg.text = "Write the public key"; return }
         if ((n.sni != origSni && !own(n.sni, n.addr)) || (n.host != origHost && !own(n.host, n.addr))) {

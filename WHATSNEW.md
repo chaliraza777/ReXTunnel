@@ -1,6 +1,3 @@
-- Import from file (＋ menu and ⋮ menu), "Open with" for .txt files, and links (vless://, rext://…) open the app straight from Telegram / browser
-- Save to file: any config (share sheet), locked configs, or the whole tab (⋮ → Export this tab to file)
-- New protocols: SOCKS5 and HTTP proxy (with optional login and TLS), for your panel's Mixed SOCKS/HTTP inbound
-- VLESS Encryption (ReXUI's VLESS Encryption) and XHTTP extra now work from links and the editor
-- Proxy tethering: tap to copy the HTTP / SOCKS5 address in Settings, and it is shown in the logs on connect (tap the line to copy)
-- Locked configs: always need the original app (a modded / re-signed APK can't open them), new lock "Block virtual apps (VMOS, Parallel Space, emulators)"
+- New: SSH TLS, SSH WS TLS and SSH WS (straight to your own server; its own name is SNI and Host, no payload)
+- Import them from your ReXUI panel (2.1.12+) with rexssh:// links or the subscription, or add by hand (＋ → SSH TLS / WS)
+- Same fast SSH engine as the DNS tunnels (4 MB window, AES-GCM), ping and reconnect work too

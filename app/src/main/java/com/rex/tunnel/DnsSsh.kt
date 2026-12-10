@@ -16,7 +16,8 @@ import java.net.Socket
  * that reaches the server's SSH; we log in over it and give Xray a local SOCKS5 port (TCP; DNS goes over TCP).
  */
 class DnsSsh(private val c: Context, private val n: Node, private val resOne: String? = null, private val quiet: Boolean = false, private val tag: String = "") : Helper {
-    private val nm = Node.TUNNELS[n.type] ?: n.type
+    private val direct = n.type == "ssh"   // SSH TLS / SSH WS TLS / SSH WS: no DNS engine, the socket goes straight to the server
+    private val nm = if (direct) Node.SSHMODES[n.mode] ?: "SSH" else Node.TUNNELS[n.type] ?: n.type
     private val ssh = n.type != "v2dns"   // V2Ray + DNS: Xray talks VLESS straight into the tunnel
     private var proc: Process? = null
     private var session: Session? = null
@@ -24,7 +25,7 @@ class DnsSsh(private val c: Context, private val n: Node, private val resOne: St
     @Volatile private var running = false
     override var port = 0
         private set
-    override val alive: Boolean get() = running && proc?.isAlive == true && (!ssh || session?.isConnected == true)
+    override val alive: Boolean get() = running && (direct || proc?.isAlive == true) && (!ssh || session?.isConnected == true)
 
     /** How the queries reach the resolver: -udp host:53, -dot host:853 or -doh https://… */
     private fun transport(res: String, raw: String): List<String> = when (n.dnsMode) {
@@ -59,7 +60,46 @@ class DnsSsh(private val c: Context, private val n: Node, private val resOne: St
 
     private fun say(t: String) { if (!quiet) Core.log(t) }
 
+    /**
+     * Straight to your server: TLS (SNI = the server's own name) and / or a fixed WebSocket upgrade (Host = the server's own name),
+     * then SSH inside. No payload, no other host.
+     */
+    private fun openDirect(): java.net.Socket {
+        val host = n.addr
+        val isName = host.any { it.isLetter() } && !host.contains(':')
+        var sk: java.net.Socket = java.net.Socket()
+        sk.tcpNoDelay = true
+        sk.connect(java.net.InetSocketAddress(host, n.port), 15000)
+        if (n.mode == "tls" || n.mode == "wstls") {
+            val tm = object : javax.net.ssl.X509TrustManager {   // panel certs can be self-signed: SSH itself is encrypted and checks the login
+                override fun checkClientTrusted(chain: Array<out java.security.cert.X509Certificate>?, authType: String?) {}
+                override fun checkServerTrusted(chain: Array<out java.security.cert.X509Certificate>?, authType: String?) {}
+                override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = arrayOf()
+            }
+            val ctx = javax.net.ssl.SSLContext.getInstance("TLS"); ctx.init(null, arrayOf(tm), null)
+            val ts = ctx.socketFactory.createSocket(sk, host, n.port, true) as javax.net.ssl.SSLSocket
+            if (isName) ts.sslParameters = ts.sslParameters.also { it.serverNames = listOf(javax.net.ssl.SNIHostName(host)) }
+            ts.soTimeout = 20000
+            ts.startHandshake()
+            ts.soTimeout = 0
+            sk = ts
+        }
+        if (n.mode == "ws" || n.mode == "wstls") {
+            val key = android.util.Base64.encodeToString(ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }, android.util.Base64.NO_WRAP)
+            val req = "GET / HTTP/1.1\r\nHost: $host\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\nUser-Agent: ReXTunnel\r\n\r\n"
+            sk.getOutputStream().apply { write(req.toByteArray()); flush() }
+            val i = sk.getInputStream(); val h = StringBuilder()
+            sk.soTimeout = 20000
+            while (!h.endsWith("\r\n\r\n")) { val b = i.read(); if (b < 0) throw Exception("the server closed the connection"); h.append(b.toChar()); if (h.length > 8192) throw Exception("bad server reply") }
+            sk.soTimeout = 0
+            val code = h.lineSequence().first().split(' ').getOrNull(1) ?: ""
+            if (code != "101" && code != "200") throw Exception("server answered " + h.lineSequence().first().take(60))
+        }
+        return sk
+    }
+
     override fun start() {
+        if (direct) { startSsh(null); return }
         val lib = when { n.type == "slip" -> "libslipstream.so"; n.type == "vay" || n.fast -> "libvaydns.so"; else -> "libdnstt.so" }
         val bin = File(c.applicationInfo.nativeLibraryDir, lib)
         if (!bin.exists()) throw Exception(nm + " engine is missing in this build")
@@ -83,8 +123,19 @@ class DnsSsh(private val c: Context, private val n: Node, private val resOne: St
             say("$nm$tag tunnel ready")
             return
         }
+        startSsh(local)
+    }
+
+    private fun startSsh(local: Int?) {
         val user = n.id.substringBefore(':'); val pw = n.id.substringAfter(':', "")
-        val ses = JSch().getSession(user, "127.0.0.1", local)
+        val ses = if (local != null) JSch().getSession(user, "127.0.0.1", local) else JSch().getSession(user, n.addr, n.port).also { se ->
+            say(nm + " · " + n.addr + ":" + n.port)
+            se.setSocketFactory(object : com.jcraft.jsch.SocketFactory {
+                override fun createSocket(host: String?, port: Int): java.net.Socket = try { openDirect() } catch (e: Exception) { throw java.io.IOException(nm + ": " + (e.message ?: "failed")) }
+                override fun getInputStream(socket: java.net.Socket): InputStream = socket.getInputStream()
+                override fun getOutputStream(socket: java.net.Socket): OutputStream = socket.getOutputStream()
+            })
+        }
         ses.setPassword(pw)
         ses.setConfig("StrictHostKeyChecking", "no")
         ses.setConfig("PreferredAuthentications", "password,keyboard-interactive")
