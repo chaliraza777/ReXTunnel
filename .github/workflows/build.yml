@@ -35,7 +35,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: stable
+          go-version: '1.20.14'   # Hysteria v1 (quic-go 0.34) builds only with Go 1.20
           cache: false
 
       - name: UDP Custom engine (Hysteria v1.3.5 client, HTTP Custom login)
@@ -50,6 +50,11 @@ jobs:
             CGO_ENABLED=0 GOOS=linux GOARCH=${a%%:*} GOARM=7 go build -trimpath -ldflags "-s -w" -o $GITHUB_WORKSPACE/app/src/main/jniLibs/${a#*:}/libhy1.so ./cmd
           done
           ls -la $GITHUB_WORKSPACE/app/src/main/jniLibs/*
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
 
       - name: DNS tunnel engines (dnstt and VayDNS clients)
         run: |
