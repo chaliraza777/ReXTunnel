@@ -95,7 +95,7 @@ class TunService : VpnService() {
         for (t in 1..3) {
             if (!on) throw Exception("stopped")
             try {
-                val h = Helper.of(n) ?: throw Exception("unknown type")
+                val h = Helper.of(this, n) ?: throw Exception("unknown type")
                 h.start()
                 helper = h
                 return h.port

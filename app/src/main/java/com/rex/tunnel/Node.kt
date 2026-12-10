@@ -9,7 +9,7 @@ import java.net.URLEncoder
 
 /** One server config: VLESS, VMess, Trojan, Shadowsocks, Hysteria2 or WireGuard (all run by the Xray core). */
 class Node {
-    var type = "vless"          // vless | vmess | trojan | ss | hy2 | wg
+    var type = "vless"          // vless | vmess | trojan | ss | hy2 | wg | udp (UDP Custom)
     var name = ""
     var addr = ""
     var port = 443
@@ -38,6 +38,7 @@ class Node {
     val label: String get() {
         if (type == "hy2") return "(Hysteria2" + (if (hop.isNotEmpty()) " + hop" else "") + ")"
         if (type == "wg") return "(WireGuard)"
+        if (type == "udp") return "(UDP Custom)"
         val t = mapOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks")[type] ?: type
         val n = if (net == "tcp" || net == "raw") "" else " " + net.uppercase()
         val s = when (sec) { "tls" -> " + TLS"; "reality" -> " + Reality"; else -> "" }
@@ -61,6 +62,10 @@ class Node {
             if (obfs.isNotEmpty()) { q["obfs"] = "salamander"; q["obfs-password"] = obfs }
             val ui = id.split(':').joinToString(":") { enc(it) }
             return "hysteria2://$ui@${hostPart()}:$port" + (if (hop.isNotEmpty()) ",$hop" else "") + "/?" + q.entries.joinToString("&") { it.key + "=" + enc(it.value) } + "#$nm"
+        }
+        if (type == "udp") {
+            val ui = id.split(':').joinToString(":") { enc(it) }
+            return "udpcustom://$ui@${hostPart()}:$port#$nm"
         }
         if (type == "wg") {
             val q = LinkedHashMap<String, String>()
@@ -171,6 +176,8 @@ class Node {
                     link.startsWith("ss://") -> ss(link)
                     link.startsWith("hysteria2://") || link.startsWith("hy2://") -> hy2(link)
                     link.startsWith("wireguard://") || link.startsWith("wg://") -> wg(link)
+                    link.startsWith("udpcustom://") -> udpLine(link.substringAfter("://").substringBefore('#'), dec(link.substringAfter('#', "")))
+                    !link.contains("://") && link.contains('@') -> udpLine(link, "")
                     else -> null
                 }
             } catch (e: Exception) { null }
@@ -266,6 +273,24 @@ class Node {
             return n
         }
 
+        /** UDP Custom (HTTP Custom format): host:1-65535@user:pass, or host:36712@user:pass. */
+        fun udpLine(line: String, name: String): Node? {
+            val t = line.trim()
+            val at = t.indexOf('@')
+            if (at < 0) return null
+            val hp = t.substring(0, at); val auth = t.substring(at + 1)
+            if (!auth.contains(':')) return null
+            val n = Node()
+            n.type = "udp"
+            n.id = auth.split(':').joinToString(":") { dec(it) }
+            if (hp.startsWith("[")) { n.addr = hp.substring(1, hp.indexOf(']')) } else n.addr = hp.substringBefore(':')
+            val ps = if (hp.startsWith("[")) hp.substringAfter("]:", "") else hp.substringAfter(':', "")
+            n.port = if (ps.isEmpty() || ps.contains('-')) 36712 else ps.toIntOrNull() ?: 36712   // a range = any port; ReXUI listens on 36712
+            if (n.addr.isEmpty() || n.addr.contains(' ')) return null
+            n.name = name.ifEmpty { n.id.substringBefore(':') + " · UDP Custom" }
+            return n
+        }
+
         /** A WireGuard .conf ([Interface] + [Peer]). */
         fun wgConf(t: String, name: String = "WireGuard"): Node? {
             if (!t.contains("[Interface]", true) || !t.contains("[Peer]", true)) return null
@@ -316,8 +341,12 @@ class Node {
         fun parseMany(text: String): List<Node> {
             wgConf(text)?.let { return listOf(it) }
             var t = text.trim()
-            if (!t.contains("://")) t = b64(t.replace("\n", "").replace("\r", "")) ?: return listOf()
-            return t.split('\n', '\r', ' ').mapNotNull { if (it.contains("://")) parse(it) else null }
+            if (!t.contains("://")) {
+                val direct = t.lines().mapNotNull { udpLine(it, "") }
+                if (direct.isNotEmpty()) return direct
+                t = b64(t.replace("\n", "").replace("\r", "")) ?: return listOf()
+            }
+            return t.split('\n', '\r', ' ').mapNotNull { if (it.contains("://") || (it.contains('@') && it.contains(':'))) parse(it) else null }
         }
     }
 }

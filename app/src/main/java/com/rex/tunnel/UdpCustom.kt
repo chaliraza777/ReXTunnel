@@ -1,0 +1,79 @@
+package com.rex.tunnel
+
+import android.content.Context
+import org.json.JSONObject
+import java.io.File
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+
+/**
+ * UDP Custom: the Hysteria v1 client (libhy1.so, built from apernet/hysteria v1.3.5 with HTTP Custom's login format)
+ * runs as a small program and gives a SOCKS5 port (TCP + UDP) on 127.0.0.1. It is not in the VPN (this app is left out).
+ */
+class UdpCustom(private val c: Context, private val n: Node) : Helper {
+    private var proc: Process? = null
+    override var port = 0
+        private set
+    override val alive: Boolean get() = proc?.isAlive == true
+
+    override fun start() {
+        val bin = File(c.applicationInfo.nativeLibraryDir, "libhy1.so")
+        if (!bin.exists()) throw Exception("UDP Custom engine is missing in this build")
+        // Go here can not read the phone's DNS: give it the server's IP.
+        val ip = InetAddress.getByName(n.addr).hostAddress ?: throw Exception("Could not find " + n.addr)
+        port = freePort()
+        val up = Store.str(c, "udp_up", "50").toIntOrNull() ?: 50
+        val down = Store.str(c, "udp_down", "100").toIntOrNull() ?: 100
+        val cfg = JSONObject()
+            .put("server", (if (ip.contains(':')) "[$ip]" else ip) + ":" + n.port)
+            .put("protocol", "udp")
+            .put("obfs", "2023@ePro.Dev.Team")
+            .put("auth_str", n.id)
+            .put("alpn", "h3")
+            .put("server_name", n.addr)
+            .put("insecure", true)
+            .put("up_mbps", up).put("down_mbps", down)
+            .put("retry", 3).put("retry_interval", 2)
+            .put("socks5", JSONObject().put("listen", "127.0.0.1:$port").put("timeout", 300))
+        val f = File(c.filesDir, "hy1.json")
+        f.writeText(cfg.toString())
+        val pb = ProcessBuilder(bin.absolutePath, "-c", f.absolutePath, "client").redirectErrorStream(true)
+        pb.environment()["HY1_EPRO_AUTH"] = "1"
+        val p = pb.start()
+        proc = p
+        Thread {
+            try { p.inputStream.bufferedReader().forEachLine { l -> line(l) } } catch (e: Exception) { }
+        }.start()
+        val t0 = System.currentTimeMillis()
+        while (System.currentTimeMillis() - t0 < 12000) {
+            if (!p.isAlive) throw Exception("UDP Custom stopped (wrong user, password or server?)")
+            if (open(port) && connected) return
+            Thread.sleep(200)
+        }
+        stop()
+        throw Exception("UDP Custom did not connect")
+    }
+
+    @Volatile private var connected = false
+
+    /** Hysteria's log: keep the useful lines, mark when it is connected. */
+    private fun line(l: String) {
+        val s = l.replace(Regex("\\u001B\\[[0-9;]*m"), "").trim()
+        if (s.isEmpty()) return
+        if (s.contains("Connected", true)) connected = true
+        val msg = Regex("msg=\"?([^\"]+)\"?").find(s)?.groupValues?.get(1) ?: s
+        if (s.contains("Failed", true) || s.contains("error", true) || s.contains("Connected", true)) Core.log("UDP Custom: " + msg.take(160))
+    }
+
+    override fun stop() {
+        try { proc?.destroy() } catch (e: Exception) { }
+        proc = null
+    }
+
+    companion object {
+        fun freePort(): Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        fun open(p: Int): Boolean = try { Socket().use { it.connect(InetSocketAddress("127.0.0.1", p), 300) }; true } catch (e: Exception) { false }
+    }
+}

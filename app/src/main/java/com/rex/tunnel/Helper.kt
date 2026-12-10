@@ -12,7 +12,10 @@ interface Helper {
     fun stop()
 
     companion object {
-        fun needs(n: Node) = false
-        fun of(n: Node): Helper? = null
+        fun needs(n: Node) = n.type == "udp"
+        fun of(c: android.content.Context, n: Node): Helper? = when (n.type) {
+            "udp" -> UdpCustom(c, n)
+            else -> null
+        }
     }
 }

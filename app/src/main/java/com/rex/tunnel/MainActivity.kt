@@ -210,7 +210,7 @@ class MainActivity : AppCompatActivity() {
             tabs.addView(c, lp(WRAP, WRAP).also { it.marginEnd = dp(6) })
         }
         list = Store.profiles(this).filter { it.group == Store.tab }
-        empty.text = if (list.isEmpty()) (if (Store.tab == "default") "No configs yet.\n\nCopy a link (vless, vmess, trojan, ss, hysteria2, wireguard) or a WireGuard file and tap 📋,\nscan a QR (▦), or add a subscription with ＋." else "This subscription is empty. Long press its tab to update it.") else ""
+        empty.text = if (list.isEmpty()) (if (Store.tab == "default") "No configs yet.\n\nCopy a link (vless, vmess, trojan, ss, hysteria2, wireguard, UDP Custom) or a WireGuard file and tap 📋,\nscan a QR (▦), or add a subscription with ＋." else "This subscription is empty. Long press its tab to update it.") else ""
         empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
         ad.notifyDataSetChanged()
     }
@@ -294,6 +294,7 @@ class MainActivity : AppCompatActivity() {
             Item("＋", "Shadowsocks (manual)", C.accent) { manual("ss") },
             Item("＋", "Hysteria2 (manual)", C.accent) { manual("hy2") },
             Item("＋", "WireGuard (manual)", C.accent) { manual("wg") },
+            Item("＋", "UDP Custom (manual)", C.accent) { manual("udp") },
             Item("⚡", "Ping all in this tab", C.gold) { pingAll() },
         ))
     }

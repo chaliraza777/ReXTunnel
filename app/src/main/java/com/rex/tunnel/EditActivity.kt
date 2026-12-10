@@ -26,7 +26,7 @@ class EditActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         pid = intent.getStringExtra("id")
         val p = pid?.let { id -> Store.profiles(this).firstOrNull { it.id == id } }
-        n = p?.node ?: Node().also { it.type = intent.getStringExtra("type") ?: "vless"; if (it.type == "trojan") it.sec = "tls"; if (it.type == "ss") it.method = "2022-blake3-aes-128-gcm"; if (it.type == "wg") it.port = 51820 }
+        n = p?.node ?: Node().also { it.type = intent.getStringExtra("type") ?: "vless"; if (it.type == "trojan") it.sec = "tls"; if (it.type == "udp") it.port = 36712; if (it.type == "ss") it.method = "2022-blake3-aes-128-gcm"; if (it.type == "wg") it.port = 51820 }
         group = p?.group ?: (intent.getStringExtra("group") ?: "default")
         origSni = n.sni; origHost = n.host
 
@@ -106,14 +106,15 @@ class EditActivity : AppCompatActivity() {
     private fun draw() {
         pane.removeAllViews()
         f.clear()
-        choice("Protocol", listOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks", "hy2" to "Hysteria2", "wg" to "WireGuard"), n.type) {
-            if (it == "wg" && n.type != "wg") n.port = 51820 else if (it != "wg" && n.type == "wg") n.port = 443
+        choice("Protocol", listOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks", "hy2" to "Hysteria2", "wg" to "WireGuard", "udp" to "UDP Custom"), n.type) {
+            val def = mapOf("wg" to 51820, "udp" to 36712)
+            if (n.port == (def[n.type] ?: 443)) n.port = def[it] ?: 443
             n.type = it
         }
         field("name", "Remarks", n.name, hint = "My server")
         field("addr", "Address", n.addr, hint = "vpn.example.com")
         field("port", "Port", n.port.toString(), true)
-        if (n.type == "hy2" || n.type == "wg") { drawUdp(); return }
+        if (n.type == "hy2" || n.type == "wg" || n.type == "udp") { drawUdp(); return }
         when (n.type) {
             "vless" -> { field("id", "UUID", n.id); field("flow", "Flow (empty or xtls-rprx-vision)", n.flow) }
             "vmess" -> { field("id", "UUID", n.id); field("method", "Security (auto, aes-128-gcm, chacha20-poly1305, none)", n.method.ifEmpty { "auto" }) }
@@ -157,6 +158,8 @@ class EditActivity : AppCompatActivity() {
             field("hop", "Port hopping (empty = off, e.g. 20000-30000)", n.hop)
             field("obfs", "Obfuscation password (salamander, empty = off)", n.obfs)
             field("pcs", "Certificate pin SHA-256 (self-signed server)", n.pcs)
+        } else if (n.type == "udp") {
+            field("id", "Username:password", n.id, hint = "user:password")
         } else {
             field("id", "Private key", n.id)
             field("wgip", "Address (e.g. 10.66.0.2/32)", n.wgIp)
@@ -186,6 +189,7 @@ class EditActivity : AppCompatActivity() {
         if (n.port !in 1..65535) { msg.text = "Port must be 1 to 65535"; return }
         if (n.id.isEmpty()) { msg.text = when (n.type) { "vless", "vmess" -> "Write the UUID"; "wg" -> "Write the private key"; else -> "Write the password" }; return }
         if (n.type == "wg" && (n.pbk.isEmpty() || n.wgIp.isEmpty())) { msg.text = "Write the address and the peer public key"; return }
+        if (n.type == "udp" && !n.id.contains(':')) { msg.text = "Write username:password"; return }
         if ((n.sni != origSni && !own(n.sni, n.addr)) || (n.host != origHost && !own(n.host, n.addr))) {
             msg.text = "Host and SNI can only be your own server (" + n.addr + " or a name under the same domain)"; return
         }
