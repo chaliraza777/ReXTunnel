@@ -108,10 +108,29 @@ object Core {
     }
 
     /** Real delay through the config (ms), -1 when it does not connect. */
-    fun ping(c: Context, n: Node): Int = if (Helper.needs(n)) -1 else try {
-        env(c)
-        libv2ray.Libv2ray.measureOutboundDelay(config(c, n, false), "https://www.gstatic.com/generate_204").toInt()
-    } catch (e: Throwable) { log("Ping " + n.name + ": " + (e.message ?: e.javaClass.simpleName).take(160)); -1 }
+    fun ping(c: Context, n: Node): Int = pingWhy(c, n).first
+
+    /** Delay (ms) and a short reason when it fails, for the small label in the list. */
+    fun pingWhy(c: Context, n: Node): Pair<Int, String> {
+        if (Helper.needs(n)) return -1 to "connect to test"
+        return try {
+            env(c)
+            val ms = libv2ray.Libv2ray.measureOutboundDelay(config(c, n, false), "https://www.gstatic.com/generate_204").toInt()
+            ms to (if (ms > 0) "" else "timeout")
+        } catch (e: Throwable) {
+            val m = e.message ?: e.javaClass.simpleName
+            log("Ping " + n.name + ": " + m.take(160))
+            -1 to when {
+                m.contains("without TLS", true) -> "no TLS: blocked by Xray"
+                m.contains("timeout", true) || m.contains("deadline", true) -> "timeout"
+                m.contains("refused", true) -> "refused"
+                m.contains("no such host", true) || m.contains("lookup", true) -> "DNS error"
+                m.contains("certificate", true) || m.contains("x509", true) -> "certificate error"
+                m.contains("config", true) -> "config error"
+                else -> "error"
+            }
+        }
+    }
 
     /** Delay of a real request through the running VPN (local socks inbound), ms. */
     fun tunnelPing(c: Context): Int = try {

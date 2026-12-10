@@ -55,7 +55,7 @@ class TunService : VpnService() {
         Core.log("Starting · " + n.name + " · " + n.addr + ":" + n.port + " " + n.label)
         try {
             val b = Builder()
-            b.setSession(n.name.ifEmpty { "ReXTunnel" })
+            b.setSession(n.name.ifEmpty { "ReX Tunnel" })
             b.setMtu(1500)
             b.addAddress("10.10.14.1", 30)
             b.addRoute("0.0.0.0", 0)
@@ -152,7 +152,7 @@ class TunService : VpnService() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, TunService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         val nb = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CH) else @Suppress("DEPRECATION") Notification.Builder(this)
-        val n = nb.setSmallIcon(R.drawable.ic_stat).setContentTitle("ReXTunnel").setContentText(text).setContentIntent(open).setOngoing(true)
+        val n = nb.setSmallIcon(R.drawable.ic_stat).setContentTitle("ReX Tunnel").setContentText(text).setContentIntent(open).setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Disconnect", stop).build()).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(1, n)
     }

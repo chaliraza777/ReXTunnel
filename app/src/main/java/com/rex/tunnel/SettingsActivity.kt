@@ -13,7 +13,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 
 /** Settings: general, DNS, Xray options. Changes are used on the next connect. */
-class SettingsActivity : AppCompatActivity() {
+class SettingsActivity : Base() {
     private lateinit var pane: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -102,7 +102,7 @@ class SettingsActivity : AppCompatActivity() {
         sec("Appearance")
         row("Theme", if (C.light) "Light" else "Dark", null) { Store.setFlag(this, "light", !C.light); recreate() }
         sec("About")
-        row("ReXTunnel " + (try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "" }), "github.com/chaliraza777/ReXTunnel", null) {
+        row("ReX Tunnel " + (try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "" }), "github.com/chaliraza777/ReXTunnel", null) {
             try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/chaliraza777/ReXTunnel"))) } catch (e: Exception) { }
         }
     }

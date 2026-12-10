@@ -12,7 +12,7 @@ import androidx.appcompat.app.AppCompatActivity
 import java.util.UUID
 
 /** Edit a config (or write a new one by hand). Host / SNI may only be your own server (same domain or IP as the address). */
-class EditActivity : AppCompatActivity() {
+class EditActivity : Base() {
     private lateinit var n: Node
     private var pid: String? = null
     private var group = "default"
