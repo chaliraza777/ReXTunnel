@@ -65,18 +65,18 @@ object Core {
         val outs = JSONArray()
         val tcpOnly = localPort > 0 && n.type in setOf("dnstt", "vay", "slip")   // SSH carries TCP only
         val rules = JSONArray()
-        var out = n
-        if (n.plain && localPort == 0) {
-            // VLESS / Trojan without TLS (your own server, e.g. port 80 / CDN): Xray 26 only allows them to a local address,
-            // so a local forwarder (tunnel inbound -> direct) carries the bytes to the real server.
-            val fp = UdpCustom.freePort()
-            ins.put(JSONObject().put("tag", "fwd-in").put("listen", "127.0.0.1").put("port", fp).put("protocol", "tunnel")
-                .put("settings", JSONObject().put("address", n.addr).put("port", n.port).put("network", "tcp")))
-            rules.put(JSONObject().put("type", "field").put("inboundTag", JSONArray(listOf("fwd-in"))).put("outboundTag", "fwd-out"))
-            out = n.viaLocal(fp)
+        val plain = n.plain && localPort == 0
+        // VLESS / Trojan without TLS (your own server, e.g. port 80 / CDN): Xray 26 only allows them to a local address.
+        // So the config points at 127.0.0.1, and its connection is dialed through "fwd-out", which redirects it to the
+        // real server. No extra port, and it works for the ping test too.
+        val pob = (if (plain) n.viaLocal(80) else n).outbound(Store.flag(c, "mux", false), frag && !plain && localPort == 0 && n.type !in setOf("hy2", "wg"), localPort)
+        if (plain) {
+            val st = pob.optJSONObject("streamSettings") ?: JSONObject().also { pob.put("streamSettings", it) }
+            st.put("sockopt", (st.optJSONObject("sockopt") ?: JSONObject()).put("dialerProxy", "fwd-out"))
         }
-        outs.put(out.outbound(Store.flag(c, "mux", false), frag && localPort == 0 && n.type !in setOf("hy2", "wg"), localPort))
-        if (rules.length() > 0) outs.put(JSONObject().put("tag", "fwd-out").put("protocol", "freedom"))
+        outs.put(pob)
+        if (plain) outs.put(JSONObject().put("tag", "fwd-out").put("protocol", "freedom")
+            .put("settings", JSONObject().put("redirect", (if (n.addr.contains(':')) "[" + n.addr + "]" else n.addr) + ":" + n.port).put("domainStrategy", "UseIP")))
         if (tcpOnly) outs.put(JSONObject().put("tag", "dns-out").put("protocol", "dns"))
         outs.put(JSONObject().put("tag", "direct").put("protocol", "freedom").put("settings", JSONObject().put("domainStrategy", "UseIP")))
         outs.put(JSONObject().put("tag", "block").put("protocol", "blackhole"))
