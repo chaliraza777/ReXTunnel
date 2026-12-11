@@ -10,7 +10,7 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "com.rexui.tunnel"
-        minSdk = 29
+        minSdk = 24
         targetSdk = 35
         versionCode = 100 + vc
         versionName = System.getenv("RX_VN") ?: "0.1.$vc"

@@ -78,9 +78,14 @@ object Lock {
         val want = BuildConfig.SIG.uppercase()
         if (want.isEmpty()) return true
         return try {
-            val pi = c.packageManager.getPackageInfo(c.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
-            val si = pi.signingInfo ?: return false
-            val certs = if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+            val pm = c.packageManager
+            val certs: Array<out android.content.pm.Signature> = if (Build.VERSION.SDK_INT >= 28) {
+                val si = pm.getPackageInfo(c.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES).signingInfo ?: return false
+                if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(c.packageName, android.content.pm.PackageManager.GET_SIGNATURES).signatures ?: return false
+            }
             certs.any { MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString("") { b -> "%02X".format(b) } == want }
         } catch (e: Throwable) { false }
     }

@@ -76,6 +76,7 @@ class MainActivity : Base() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Store.tab = Store.str(this, "tab", "default")   // remember the last subscription tab across restarts
         val frame = FrameLayout(this)
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
@@ -443,6 +444,7 @@ class MainActivity : Base() {
     private fun reload() {
         val groups = Store.groups(this)
         if (groups.none { it.id == Store.tab }) Store.tab = "default"
+        Store.setStr(this, "tab", Store.tab)
         tabs.removeAllViews()
         val add = label("＋", 18f, C.onAccent, true)
         add.gravity = Gravity.CENTER
