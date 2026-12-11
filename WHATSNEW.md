@@ -1,1 +1,1 @@
-- Removed SSH TLS / SSH WS TLS / SSH WS (rexssh) from the app
+- New ReX Tunnel logo (app icon, themed icon, notification icon, side menu)
