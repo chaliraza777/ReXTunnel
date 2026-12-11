@@ -387,6 +387,10 @@ class Node {
         /** Every DNS tunnel type: the SSH ones and V2Ray + DNS (VLESS inside dnstt, ReXUI "DNS users"). */
         val TUNNELS = LinkedHashMap(DNS).also { it["v2dns"] = "V2Ray + DNS" }
         val SSHMODES = linkedMapOf("tls" to "SSH TLS", "wstls" to "SSH WS TLS", "ws" to "SSH WS")
+
+        /** The fixed WebSocket request ReX Tunnel sends for SSH WS / WS TLS (shown read-only in the app and the log). */
+        fun sshPayload(host: String, key: String = "(random)") =
+            "GET / HTTP/1.1\r\nHost: $host\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\nUser-Agent: ReXTunnel\r\n\r\n"
         val RTYPES = listOf("txt", "cname", "a", "aaaa", "mx", "ns", "srv", "caa", "null")
 
         /** slipnet:// link from ReXUI / SlipGate (base64 of fields joined by |): the SSH-over-DNS kinds. */

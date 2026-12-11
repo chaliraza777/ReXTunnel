@@ -538,20 +538,7 @@ class MainActivity : Base() {
             Item("paste", "Import from clipboard") { importClipboard() },
             Item("qr", "Scan QR code") { scanQr() },
             Item("log", "Import from file") { openFile.launch(arrayOf("*/*")) },
-            Item("plus", "VLESS (manual)", C.accent) { manual("vless") },
-            Item("plus", "VMess (manual)", C.accent) { manual("vmess") },
-            Item("plus", "Trojan (manual)", C.accent) { manual("trojan") },
-            Item("plus", "Shadowsocks (manual)", C.accent) { manual("ss") },
-            Item("plus", "SSH TLS / WS (manual)", C.accent) { manual("ssh") },
-            Item("plus", "SOCKS5 (manual)", C.accent) { manual("socks") },
-            Item("plus", "HTTP proxy (manual)", C.accent) { manual("http") },
-            Item("plus", "Hysteria2 (manual)", C.accent) { manual("hy2") },
-            Item("plus", "WireGuard (manual)", C.accent) { manual("wg") },
-            Item("plus", "UDP Custom (manual)", C.accent) { manual("udp") },
-            Item("plus", "SSH · SlowDNS (manual)", C.accent) { manual("dnstt") },
-            Item("plus", "SSH · VayDNS (manual)", C.accent) { manual("vay") },
-            Item("plus", "SSH · Slipstream (manual)", C.accent) { manual("slip") },
-            Item("plus", "V2Ray + DNS (manual)", C.accent) { manual("v2dns") },
+            Item("edit", "Add manual config", C.accent) { manual("vless") },
         ))
     }
 

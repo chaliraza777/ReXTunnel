@@ -82,11 +82,13 @@ class DnsSsh(private val c: Context, private val n: Node, private val resOne: St
             ts.soTimeout = 20000
             ts.startHandshake()
             ts.soTimeout = 0
+            say("TLS · SNI " + (if (isName) host else "(none, IP address)") + " · " + ts.session.protocol + " · " + ts.session.cipherSuite)
             sk = ts
         }
         if (n.mode == "ws" || n.mode == "wstls") {
             val key = android.util.Base64.encodeToString(ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }, android.util.Base64.NO_WRAP)
-            val req = "GET / HTTP/1.1\r\nHost: $host\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\nUser-Agent: ReXTunnel\r\n\r\n"
+            val req = Node.sshPayload(host, key)
+            say("Payload: " + Node.sshPayload(host).replace("\r\n", "[crlf]").removeSuffix("[crlf][crlf]") + "[crlf][crlf]")
             sk.getOutputStream().apply { write(req.toByteArray()); flush() }
             val i = sk.getInputStream(); val h = StringBuilder()
             sk.soTimeout = 20000
@@ -94,6 +96,7 @@ class DnsSsh(private val c: Context, private val n: Node, private val resOne: St
             sk.soTimeout = 0
             val code = h.lineSequence().first().split(' ').getOrNull(1) ?: ""
             if (code != "101" && code != "200") throw Exception("server answered " + h.lineSequence().first().take(60))
+            say("Server reply: " + h.lineSequence().first().take(80))
         }
         return sk
     }

@@ -180,8 +180,13 @@ class EditActivity : Base() {
             "vless" -> { field("id", "UUID", n.id); field("flow", "Flow (empty or xtls-rprx-vision)", n.flow); field("venc", "Encryption (none, or the VLESS Encryption key from your panel)", n.venc.ifEmpty { "none" }) }
             "ssh" -> {
                 field("id", "Username:password", n.id, hint = "user:password")
-                choice("Connection", Node.SSHMODES.map { it.key to it.value + when (it.key) { "tls" -> " (port 443)"; "wstls" -> " (port 443 / 2083)"; else -> " (port 80 / 8880)" } }, n.mode.takeIf { it in Node.SSHMODES } ?: "tls") { n.mode = it }
-                note("Goes straight to your server: its own name is used as SNI and Host. Easiest: import the rexssh:// link from your ReXUI panel.")
+                val md = n.mode.takeIf { it in Node.SSHMODES } ?: "tls"
+                choice("Connection", Node.SSHMODES.map { it.key to it.value + when (it.key) { "tls" -> " (port 443)"; "wstls" -> " (port 443 / 2083)"; else -> " (port 80 / 8880)" } }, md) { n.mode = it; draw() }
+                val h = n.addr.ifEmpty { "your.server" }
+                val nameOk = h.any { it.isLetter() } && !h.contains(':')
+                if (md != "ws") locked("TLS (SNI)", if (nameOk) h else "No SNI (IP address)")
+                if (md != "tls") locked("Payload", Node.sshPayload(h).replace("\r\n", "[crlf]\n").trimEnd())
+                note("Locked: the best settings for your server are set by the app (SNI and Host = your server's own name).")
             }
             "socks", "http" -> { field("id", "Username:password (empty = no login)", n.id, hint = "user:password"); choice("Security", listOf("none" to "None", "tls" to "TLS"), n.sec) { n.sec = it }; if (n.sec == "tls") field("sni", "SNI (your server, empty = address)", n.sni) }
             "vmess" -> { field("id", "UUID", n.id); field("method", "Security (auto, aes-128-gcm, chacha20-poly1305, none)", n.method.ifEmpty { "auto" }) }
@@ -310,6 +315,22 @@ class EditActivity : Base() {
             Regex("^[0-9a-fA-F]{64}$").matches(t) && n.type in Node.TUNNELS -> { n.pbk = t.lowercase(); toast("Public key pasted"); draw() }
             else -> toast("No config, UUID or key in the clipboard")
         }
+    }
+
+    /** A read-only box with a lock: shows what the app uses, can't be edited. */
+    private fun locked(t: String, v: String) {
+        val r = LinearLayout(this)
+        r.gravity = Gravity.CENTER_VERTICAL
+        r.addView(label(t, 13f, C.text, true), lp(0, WRAP, 1f))
+        r.addView(label("🔒 locked", 11f, C.muted))
+        r.setPadding(dp(4), dp(14), dp(4), dp(6))
+        pane.addView(r)
+        val x = label(v, 13f, C.muted)
+        x.typeface = android.graphics.Typeface.MONOSPACE
+        x.setTextIsSelectable(true)
+        x.background = box(C.card, dp(12).toFloat(), C.line, 1)
+        x.setPadding(dp(14), dp(12), dp(14), dp(12))
+        pane.addView(x, lp(MATCH, WRAP))
     }
 
     private fun save() {

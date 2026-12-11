@@ -1,3 +1,3 @@
-- New: SSH TLS, SSH WS TLS and SSH WS (straight to your own server; its own name is SNI and Host, no payload)
-- Import them from your ReXUI panel (2.1.12+) with rexssh:// links or the subscription, or add by hand (＋ → SSH TLS / WS)
-- Same fast SSH engine as the DNS tunnels (4 MB window, AES-GCM), ping and reconnect work too
+- SSH TLS / WS: the editor shows what is used, locked: TLS (SNI) and the exact payload
+- Logs show it too on connect: TLS version + SNI, the payload and the server reply
+- ＋ menu: one "Add manual config" (pick any protocol inside)
