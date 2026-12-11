@@ -57,6 +57,7 @@ class Node {
     val label: String get() {
         if (type == "hy2") return "(Hysteria2" + (if (hop.isNotEmpty()) " + hop" else "") + ")"
         if (type == "wg") return "(WireGuard)"
+        if (type == "ovpn") return "(OpenVPN " + net.uppercase() + ")"
         if (type == "udp") return "(UDP Custom)"
         if (type in DNS) return "(SSH · " + DNS[type] + ")"
         if (type == "v2dns") return "(V2Ray + DNS)"
@@ -72,6 +73,7 @@ class Node {
     fun toLink(): String {
         if (locked) return lockBlob
         val nm = enc(name)
+        if (type == "ovpn") return "ovpn://" + Base64.encodeToString(extra.toByteArray(), Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING) + "#$nm"
         if (type == "vmess") {
             val o = JSONObject().put("v", "2").put("ps", name).put("add", addr).put("port", port.toString()).put("id", id).put("aid", "0")
                 .put("scy", method.ifEmpty { "auto" }).put("net", net).put("type", "none").put("host", host).put("path", path)
@@ -245,6 +247,7 @@ class Node {
                     link.startsWith("wireguard://") || link.startsWith("wg://") -> wg(link)
                     link.startsWith("slipnet://") -> slipnet(link)
                     link.startsWith("rexdns://") -> rexdns(link)
+                    link.startsWith("ovpn://") -> ovpnConf(b64(link.substringAfter("://").substringBefore('#')) ?: return null, dec(link.substringAfter('#', "")))
                     link.startsWith("rext://") -> Lock.open(link)?.let { o -> parse(o.optString("l"))?.also { n -> if (n.locked) return null; n.lockBlob = link.substringBefore('#'); n.lock = o } }
                     link.startsWith("socks://") || link.startsWith("socks5://") || link.startsWith("http://") -> proxy(link)
                     link.startsWith("udpcustom://") -> udpLine(link.substringAfter("://").substringBefore('#'), dec(link.substringAfter('#', "")))
@@ -480,8 +483,27 @@ class Node {
             return n
         }
 
+        /** An OpenVPN .ovpn file (as the panel gives it): kept whole, run as it is. Name from its first comment line. */
+        fun ovpnConf(text: String, name: String): Node? {
+            val t = text.replace("\r", "")
+            val ls = t.lines().map { it.trim() }
+            val rem = ls.firstOrNull { it.startsWith("remote ") }?.split(Regex("\\s+")) ?: return null
+            if (!(t.contains("<ca>") || ls.any { it.startsWith("ca ") }) || ls.none { it == "client" || it.startsWith("tls-client") || it.startsWith("pull") }) return null
+            val n = Node()
+            n.type = "ovpn"
+            n.extra = t.trim() + "\n"
+            val px = ls.firstOrNull { it.startsWith("http-proxy ") }?.split(Regex("\\s+"))
+            n.addr = (px?.getOrNull(1) ?: rem.getOrNull(1) ?: "").trim('[', ']')
+            n.port = (px?.getOrNull(2) ?: rem.getOrNull(2))?.toIntOrNull() ?: 1194
+            val proto = (rem.getOrNull(3) ?: ls.firstOrNull { it.startsWith("proto ") }?.substringAfter("proto ")?.trim() ?: "udp").lowercase()
+            n.net = if (proto.startsWith("tcp") || px != null) "tcp" else "udp"
+            n.name = name.ifEmpty { ls.firstOrNull { it.startsWith("#") && it.length > 2 }?.trimStart('#', ' ')?.take(60) ?: ("OpenVPN " + n.addr) }
+            return n
+        }
+
         /** All links in a text (one per line), or in its base64 form (subscriptions). */
         fun parseMany(text: String): List<Node> {
+            ovpnConf(text, "")?.let { return listOf(it) }
             wgConf(text)?.let { return listOf(it) }
             var t = text.trim()
             if (!t.contains("://")) {

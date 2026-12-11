@@ -48,7 +48,13 @@ object Core {
     fun go(s: Int) { state = s; if (s == ON) since = System.currentTimeMillis(); changed() }
 
     // ---- settings ----
-    fun mtu(c: Context) = (Store.str(c, "mtu", "1500").toIntOrNull() ?: 1500).coerceIn(1280, 9000)
+    fun mtu(c: Context) = (Store.str(c, "mtu", "1500").toIntOrNull() ?: 1500).coerceIn(1280, 9000).let { if (game(c)) minOf(it, 1400) else it }
+
+    /** Game mode: low ping first. Mux, Fragment and the QUIC block are skipped, smaller packets (MTU 1400). */
+    fun game(c: Context) = Store.flag(c, "game", false)
+    private fun mux(c: Context) = Store.flag(c, "mux", false) && !game(c)
+    /** Auto-reconnect (default on): retry every 3 s after a failure, restart when the server stops answering. */
+    fun auto(c: Context) = Store.flag(c, "autore", true)
     fun testUrl(c: Context) = Store.str(c, "testurl", "https://www.gstatic.com/generate_204")
 
     // live traffic of this connection (set by the VPN service every second)
@@ -69,7 +75,7 @@ object Core {
 
     /** Full Xray config. tun = with the TUN inbound (VPN), else outbounds only (ping test). */
     fun config(c: Context, n: Node, tun: Boolean, localPort: Int = 0, more: List<Int> = listOf()): String {
-        val frag = Store.flag(c, "frag", false)
+        val frag = Store.flag(c, "frag", false) && !game(c)
         val o = JSONObject()
         o.put("log", JSONObject().put("loglevel", Store.str(c, "loglevel", "warning")))
         o.put("stats", JSONObject())
@@ -98,7 +104,7 @@ object Core {
         // VLESS / Trojan without TLS (your own server, e.g. port 80 / CDN): Xray 26 only allows them to a local address.
         // So the config points at 127.0.0.1, and its connection is dialed through "fwd-out", which redirects it to the
         // real server. No extra port, and it works for the ping test too.
-        val pob = (if (plain) n.viaLocal(80) else n).outbound(Store.flag(c, "mux", false), frag && !plain && localPort == 0 && n.type !in setOf("hy2", "wg"), localPort)
+        val pob = (if (plain) n.viaLocal(80) else n).outbound(mux(c), frag && !plain && localPort == 0 && n.type !in setOf("hy2", "wg"), localPort)
         if (plain) {
             val st = pob.optJSONObject("streamSettings") ?: JSONObject().also { pob.put("streamSettings", it) }
             st.put("sockopt", (st.optJSONObject("sockopt") ?: JSONObject()).put("dialerProxy", "fwd-out"))
@@ -109,7 +115,7 @@ object Core {
         }
         outs.put(pob)
         // parallel DNS tunnels: one outbound per local port, Xray spreads the connections over them
-        more.forEachIndexed { i, mp -> outs.put(n.outbound(Store.flag(c, "mux", false), false, mp).put("tag", "proxy-" + (i + 2))) }
+        more.forEachIndexed { i, mp -> outs.put(n.outbound(mux(c), false, mp).put("tag", "proxy-" + (i + 2))) }
         if (plain) outs.put(JSONObject().put("tag", "fwd-out").put("protocol", "freedom")
             .put("settings", JSONObject().put("redirect", (if (n.addr.contains(':')) "[" + n.addr + "]" else n.addr) + ":" + n.port).put("domainStrategy", "UseIP")))
         if (tcpOnly || tun) outs.put(JSONObject().put("tag", "dns-out").put("protocol", "dns")
@@ -124,7 +130,7 @@ object Core {
         val ds = if (tcpOnly) dns(c).map { "tcp://$it" } else dns(c)   // SSH carries TCP only: DNS over TCP
         o.put("dns", JSONObject().put("servers", JSONArray(ds)).put("queryStrategy", if (Store.flag(c, "ipv6", false)) "UseIP" else "UseIPv4"))
         if (tcpOnly || tun) rules.put(JSONObject().put("type", "field").put("network", "udp").put("port", "53").put("outboundTag", "dns-out"))
-        if (Store.flag(c, "quic", false)) rules.put(JSONObject().put("type", "field").put("network", "udp").put("port", "443").put("outboundTag", "block"))
+        if (Store.flag(c, "quic", false) && !game(c)) rules.put(JSONObject().put("type", "field").put("network", "udp").put("port", "443").put("outboundTag", "block"))
         if (Store.flag(c, "lan", true)) rules.put(JSONObject().put("type", "field").put("outboundTag", "direct")
             .put("ip", JSONArray(listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "fc00::/7", "fe80::/10"))))
         val rt = JSONObject().put("domainStrategy", Store.str(c, "dstrat", "AsIs"))
@@ -167,6 +173,7 @@ object Core {
     /** Delay (ms) and a short reason when it fails, for the small label in the list. */
     fun pingWhy(c: Context, n: Node): Pair<Int, String> {
         if (Helper.needs(n)) return helperPing(c, n)
+        if (n.type == "ovpn") return tcpPing(n)
         return try {
             env(c)
             val ms = libv2ray.Libv2ray.measureOutboundDelay(config(c, n, false), testUrl(c)).toInt()
@@ -184,6 +191,22 @@ object Core {
                 else -> "error"
             }
         }
+    }
+
+    /** OpenVPN: time to open a TCP connection to the server (or its HTTP proxy). */
+    private fun tcpPing(n: Node): Pair<Int, String> {
+        if (n.net != "tcp") return -1 to "UDP: connect to test"
+        return try {
+            val a = java.net.InetSocketAddress(java.net.InetAddress.getByName(n.addr), n.port)
+            var best = -1
+            repeat(2) {
+                val t0 = System.nanoTime()
+                java.net.Socket().use { it.connect(a, 5000) }
+                val ms = ((System.nanoTime() - t0) / 1_000_000).toInt().coerceAtLeast(1)
+                if (best < 0 || ms < best) best = ms
+            }
+            best to ""
+        } catch (e: java.net.UnknownHostException) { -1 to "DNS error" } catch (e: java.net.ConnectException) { -1 to "refused" } catch (e: Exception) { -1 to "timeout" }
     }
 
     private val helperSlots = java.util.concurrent.Semaphore(2)

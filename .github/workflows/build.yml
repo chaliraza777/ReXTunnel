@@ -73,6 +73,33 @@ jobs:
           done
           ls -la $GITHUB_WORKSPACE/app/src/main/jniLibs/*
 
+      - name: OpenVPN engine (OpenVPN 2.6, Android build, OpenSSL 3.0)
+        run: |
+          set -e
+          NDK=$ANDROID_NDK_LATEST_HOME; TC=$NDK/toolchains/llvm/prebuilt/linux-x86_64
+          git clone -q --depth 1 -b openssl-3.0.22 https://github.com/openssl/openssl /tmp/ossl-src
+          git clone -q --depth 1 -b v2.6.23 https://github.com/OpenVPN/openvpn /tmp/ovpn
+          python3 tools/ovpn_patch.py /tmp/ovpn
+          for a in arm64-v8a:android-arm64 armeabi-v7a:android-arm; do
+            abi=${a%%:*}; ot=${a#*:}
+            rm -rf /tmp/ossl && cp -r /tmp/ossl-src /tmp/ossl
+            ( cd /tmp/ossl && export PATH=$TC/bin:$PATH ANDROID_NDK_ROOT=$NDK \
+              && ./Configure $ot -D__ANDROID_API__=26 no-shared no-tests --prefix=/tmp/ossl-$abi --libdir=lib > /dev/null \
+              && make -j4 build_libs > /dev/null && make install_dev > /dev/null )
+            O=/tmp/ossl-$abi
+            cmake -S /tmp/ovpn -B /tmp/ovpn/b-$abi -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=$abi -DANDROID_PLATFORM=26 \
+              -DREX_ANDROID=ON -DUNSUPPORTED_BUILDS=ON -DENABLE_LZ4=OFF -DENABLE_LZO=OFF -DENABLE_PKCS11=OFF -DUSE_WERROR=OFF -DBUILD_TESTING=OFF \
+              -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR=$O -DOPENSSL_USE_STATIC_LIBS=TRUE -DOPENSSL_INCLUDE_DIR=$O/include \
+              -DOPENSSL_CRYPTO_LIBRARY=$O/lib/libcrypto.a -DOPENSSL_SSL_LIBRARY=$O/lib/libssl.a > /tmp/ovpn-cmake-$abi.log || { cat /tmp/ovpn-cmake-$abi.log; exit 1; }
+            cmake --build /tmp/ovpn/b-$abi -j4 --target openvpn 2>&1 | grep -E "error|warning: implicit|Linking|Built" || true
+            test -f /tmp/ovpn/b-$abi/openvpn
+            $TC/bin/llvm-strip /tmp/ovpn/b-$abi/openvpn
+            mkdir -p app/src/main/jniLibs/$abi
+            cp /tmp/ovpn/b-$abi/openvpn app/src/main/jniLibs/$abi/libovpn.so
+          done
+          ls -la app/src/main/jniLibs/*/libovpn.so
+          file app/src/main/jniLibs/*/libovpn.so || true
+
       - name: Slipstream engine (Rust client, Android NDK)
         continue-on-error: true
         run: |

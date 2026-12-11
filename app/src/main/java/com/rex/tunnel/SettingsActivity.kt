@@ -162,6 +162,10 @@ class SettingsActivity : Base() {
         sec("General")
         tog("boot", false, "Connect on start", "Connect the selected config when the phone starts")
         tog("nspeed", true, "Speed bar in notification", "Live ↓ ↑ speed, bar and session data")
+        tog("autore", true, "Auto reconnect", "Try again every 3 s after an error, reconnect when Wi-Fi / data changes or the server stops answering")
+        row("🎮 Game mode", "Low ping: Mux and Fragment off, UDP never blocked, MTU 1400, live ping", Store.flag(this, "game", false)) {
+            Store.setFlag(this, "game", !Store.flag(this, "game", false)); TunService.restart(this); draw()
+        }
         row("Quick toggle", "Add ReX Tunnel to the quick settings panel", null) { QuickTile.askAdd(this) { toast(it) } }
         row("Always-on VPN", "Android setting: keep the VPN on / block without VPN", null) {
             try { startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) } catch (e: Exception) { }

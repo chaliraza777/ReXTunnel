@@ -14,6 +14,7 @@ import java.net.Socket
  */
 class UdpCustom(private val c: Context, private val n: Node) : Helper {
     private var proc: Process? = null
+    @Volatile private var dead = false
     override var port = 0
         private set
     override val alive: Boolean get() = proc?.isAlive == true
@@ -42,14 +43,16 @@ class UdpCustom(private val c: Context, private val n: Node) : Helper {
         f.writeText(cfg.toString())
         val pb = ProcessBuilder(bin.absolutePath, "-c", f.absolutePath, "client").redirectErrorStream(true)
         pb.environment()["HY1_EPRO_AUTH"] = "1"
-        val p = pb.start()
+        val p = Procs.add(pb.start())
         proc = p
+        if (dead) { Procs.stop(p); throw Exception("stopped") }
         Thread {
             try { p.inputStream.bufferedReader().forEachLine { l -> line(l) } } catch (e: Exception) { }
         }.start()
         val t0 = System.currentTimeMillis()
         while (System.currentTimeMillis() - t0 < 12000) {
-            if (!p.isAlive) throw Exception("UDP Custom stopped (wrong user, password or server?)")
+            if (!p.isAlive) { stop(); throw Exception("UDP Custom stopped (wrong user, password or server?)") }
+            if (dead) throw Exception("stopped")
             if (open(port) && connected) return
             Thread.sleep(200)
         }
@@ -69,8 +72,9 @@ class UdpCustom(private val c: Context, private val n: Node) : Helper {
     }
 
     override fun stop() {
-        try { proc?.destroy() } catch (e: Exception) { }
-        proc = null
+        dead = true
+        val p = proc; proc = null
+        Procs.stop(p)
     }
 
     companion object {

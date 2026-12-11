@@ -22,14 +22,16 @@ class DnsSsh(private val c: Context, private val n: Node, private val resOne: St
     private var session: Session? = null
     private var server: ServerSocket? = null
     @Volatile private var running = false
+    @Volatile private var dead = false   // stop() was called: a start still in progress must not leave anything running
     override var port = 0
         private set
     override val alive: Boolean get() = running && proc?.isAlive == true && (!ssh || session?.isConnected == true)
 
     /** How the queries reach the resolver: -udp host:53, -dot host:853 or -doh https://… */
-    private fun transport(res: String, raw: String): List<String> = when (n.dnsMode) {
+    private var mode = n.dnsMode
+    private fun transport(res: String, raw: String): List<String> = when (mode) {
         "dot" -> listOf("-dot", if (res.substringAfterLast(':', "") == "53") res.substringBeforeLast(':') + ":853" else res)
-        "doh" -> listOf("-doh", if (raw.startsWith("https://")) raw else "https://" + res.substringBeforeLast(':') + "/dns-query")
+        "doh" -> listOf("-doh", if (raw.startsWith("https://")) raw else "https://" + dohHost(res.substringBeforeLast(':')) + "/dns-query")
         else -> listOf("-udp", res)
     }
 
@@ -53,11 +55,42 @@ class DnsSsh(private val c: Context, private val n: Node, private val resOne: St
         n.type == "vay" || n.fast -> listOf(bin) + transport(res[0], raw) + listOf("-pubkey", n.pbk, "-domain", n.ns, "-listen", "127.0.0.1:$local", "-log-level", "warning") +
             (if (n.type == "vay") listOf("-record-type", n.rtype) else listOf("-dnstt-compat")) +
             (if (n.qlen > 0) listOf("-max-qname-len", n.qlen.toString()) else listOf()) +
-            (if (n.rps > 0) listOf("-rps", n.rps.toString()) else listOf()) + (if (n.dnsMode == "udp") vayTune else listOf())
+            (if (n.rps > 0) listOf("-rps", n.rps.toString()) else listOf()) + (if (mode == "udp") vayTune else listOf())
         else -> listOf(bin) + transport(res[0], raw) + listOf("-pubkey", n.pbk, n.ns, "127.0.0.1:$local")
     }
 
     private fun say(t: String) { if (!quiet) Core.log(t) }
+
+    /** Resolvers whose certificate covers their IP, so DNS over HTTPS works straight to the IP. Others: Cloudflare. */
+    private fun dohHost(ip: String): String = if (ip in setOf("1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112", "94.140.14.14", "94.140.15.15")) ip else "1.1.1.1"
+
+    /** Does the resolver answer a query for the tunnel domain on UDP 53? (2 tries, 2.5 s each) */
+    private fun probe(res: String, ns: String): Boolean {
+        if (ns.isEmpty()) return true
+        val host = res.substringBeforeLast(':').trim('[', ']'); val port = res.substringAfterLast(':').toIntOrNull() ?: 53
+        val rnd = java.util.Random()
+        val q = java.io.ByteArrayOutputStream()
+        val id = rnd.nextInt(65536)
+        q.write(id shr 8); q.write(id and 255); q.write(1); q.write(0); q.write(0); q.write(1); repeat(6) { q.write(0) }
+        val label = (1..10).map { "abcdefghijklmnopqrstuvwxyz234567"[rnd.nextInt(32)] }.joinToString("")
+        for (part in listOf(label) + ns.trim('.').split('.')) { val b = part.toByteArray(); q.write(b.size); q.write(b) }
+        q.write(0); q.write(0); q.write(16); q.write(0); q.write(1)   // TXT, IN
+        val pkt = q.toByteArray()
+        return try {
+            java.net.DatagramSocket().use { s ->
+                s.soTimeout = 2500
+                val to = java.net.InetSocketAddress(InetAddress.getByName(host), port)
+                repeat(2) {
+                    s.send(java.net.DatagramPacket(pkt, pkt.size, to))
+                    val buf = ByteArray(1500); val r = java.net.DatagramPacket(buf, buf.size)
+                    try {
+                        while (true) { s.receive(r); if (r.length >= 12 && ((buf[0].toInt() and 255) shl 8 or (buf[1].toInt() and 255)) == id) return true }
+                    } catch (e: java.net.SocketTimeoutException) { }
+                }
+                false
+            }
+        } catch (e: Exception) { true }   // could not even try (no network yet): leave it to the engine
+    }
 
     override fun start() {
         val lib = when { n.type == "slip" -> "libslipstream.so"; n.type == "vay" || n.fast -> "libvaydns.so"; else -> "libdnstt.so" }
@@ -66,14 +99,22 @@ class DnsSsh(private val c: Context, private val n: Node, private val resOne: St
         if (n.type != "slip" && n.pbk.isEmpty()) throw Exception("The public key is missing")
         val raws = if (n.type == "slip") n.resList else listOf(resOne ?: n.resList[0])
         val res = raws.map { resolve(it) }
+        // Auto: many Wi-Fi routers and home ISPs take over port 53 and break the tunnel. If the resolver gives no
+        // answer on UDP 53, use DNS over HTTPS (port 443) instead. Slipstream talks UDP only.
+        mode = n.dnsMode
+        if (mode == "udp" && n.type != "slip" && !probe(res[0], n.ns)) {
+            mode = "doh"
+            say(nm + tag + ": no answer on UDP 53 (this network blocks it) → using DNS over HTTPS")
+        }
         val local = UdpCustom.freePort()
         say(nm + tag + " · " + n.ns + " via " + res.joinToString(", ") + if (n.fast && n.type != "vay") " (fast engine)" else "")
-        val p = ProcessBuilder(cmd(bin.absolutePath, res, raws[0], local)).redirectErrorStream(true).start()
+        val p = Procs.add(ProcessBuilder(cmd(bin.absolutePath, res, raws[0], local)).redirectErrorStream(true).start())
         proc = p
+        if (dead) { Procs.stop(p); throw Exception("stopped") }
         Thread { try { p.inputStream.bufferedReader().forEachLine { l -> val s = l.trim(); if (s.isNotEmpty() && !s.contains("debug", true)) say(nm + tag + ": " + s.take(160)) } } catch (e: Exception) { } }.start()
         val t0 = System.currentTimeMillis()
         while (!UdpCustom.open(local)) {
-            if (!p.isAlive) throw Exception(nm + " stopped")
+            if (!p.isAlive) { stop(); throw Exception(nm + " stopped") }
             if (System.currentTimeMillis() - t0 > 10000) { stop(); throw Exception(nm + " did not start") }
             Thread.sleep(200)
         }
@@ -87,6 +128,7 @@ class DnsSsh(private val c: Context, private val n: Node, private val resOne: St
     }
 
     private fun startSsh(local: Int) {
+        if (dead) throw Exception("stopped")
         val user = n.id.substringBefore(':'); val pw = n.id.substringAfter(':', "")
         val ses = JSch().getSession(user, "127.0.0.1", local)
         ses.setPassword(pw)
@@ -101,6 +143,7 @@ class DnsSsh(private val c: Context, private val n: Node, private val resOne: St
         ses.setServerAliveCountMax(4)
         try { ses.connect(45000) } catch (e: Exception) { stop(); throw Exception("SSH login over " + nm + ": " + (e.message ?: "failed")) }
         session = ses
+        if (dead) { ses.disconnect(); throw Exception("stopped") }
         say("SSH login OK$tag · $user (" + nm + ")")
         val ss = ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"))
         server = ss
@@ -110,11 +153,12 @@ class DnsSsh(private val c: Context, private val n: Node, private val resOne: St
     }
 
     override fun stop() {
+        dead = true
         running = false
         try { server?.close() } catch (e: Exception) { }
         try { session?.disconnect() } catch (e: Exception) { }
-        try { proc?.destroy() } catch (e: Exception) { }
-        proc = null
+        val p = proc; proc = null
+        Procs.stop(p)
     }
 
     private fun accept(ss: ServerSocket) {

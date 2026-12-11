@@ -26,6 +26,7 @@ interface Helper {
 /** Parallel DNS tunnels: N engines (resolvers taken in turn), Xray spreads the connections over their ports. */
 class Multi(private val c: android.content.Context, private val n: Node) : Helper {
     private val list = mutableListOf<DnsSsh>()
+    private val all = java.util.Collections.synchronizedList(mutableListOf<DnsSsh>())   // every engine started, so stop() can end them even mid-start
     override val port: Int get() = list.firstOrNull()?.port ?: 0
     override val ports: List<Int> get() = list.map { it.port }
     override val alive: Boolean get() = list.isNotEmpty() && list.all { it.alive }
@@ -33,7 +34,7 @@ class Multi(private val c: android.content.Context, private val n: Node) : Helpe
     override fun start() {
         val rs = n.resList
         val ts = (0 until n.par.coerceIn(1, 4)).map { i ->
-            val h = DnsSsh(c, n, rs[i % rs.size], tag = " #" + (i + 1))
+            val h = DnsSsh(c, n, rs[i % rs.size], tag = " #" + (i + 1)).also { all.add(it) }
             Thread { try { h.start() } catch (e: Exception) { Core.log("Tunnel #" + (i + 1) + ": " + (e.message ?: "failed")) } } to h
         }
         ts.forEach { it.first.start() }
@@ -44,5 +45,5 @@ class Multi(private val c: android.content.Context, private val n: Node) : Helpe
         ts.map { it.second }.filter { !it.alive }.forEach { it.stop() }
     }
 
-    override fun stop() { list.forEach { try { it.stop() } catch (e: Exception) { } }; list.clear() }
+    override fun stop() { all.toList().forEach { try { it.stop() } catch (e: Exception) { } }; all.clear(); list.clear() }
 }

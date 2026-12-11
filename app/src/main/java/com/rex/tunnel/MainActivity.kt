@@ -194,6 +194,16 @@ class MainActivity : Base() {
         fab.setOnClickListener { toggle() }
         frame.addView(fab, FrameLayout.LayoutParams(dp(66), dp(66), Gravity.BOTTOM or Gravity.END).also { it.setMargins(0, 0, dp(20), dp(24)) })
 
+        // 🎮 Game mode, above ▶
+        val gm = label("🎮", 19f, C.text, true)
+        gm.gravity = Gravity.CENTER
+        gm.elevation = dp(8).toFloat()
+        gm.setOnClickListener { gameTap() }
+        gm.setOnLongClickListener { gameInfo(); true }
+        gameBtn = gm
+        frame.addView(gm, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.BOTTOM or Gravity.END).also { it.setMargins(0, 0, dp(31), dp(102)) })
+        drawGame()
+
         drawerView = buildDrawer(frame)
         frame.safeArea()
         setContentView(frame)
@@ -205,6 +215,31 @@ class MainActivity : Base() {
     }
 
     private var pager: ViewPager2? = null
+    private var gameBtn: TextView? = null
+
+    /** 🎮 Game mode on / off. Connected: reconnects with the new settings in a second. */
+    private fun gameTap() {
+        val on = !Core.game(this)
+        Store.setFlag(this, "game", on)
+        drawGame()
+        val n = Store.selected(this)?.node
+        toast(if (!on) "Game mode off" else if (n != null && n.type in Node.DNS) "Game mode on · this SSH DNS config can not carry games: use WireGuard / Hysteria2" else "Game mode on: low ping")
+        Core.log(if (on) "Game mode on" else "Game mode off")
+        if (Core.state != Core.OFF) TunService.restart(this)
+    }
+
+    private fun gameInfo() {
+        AlertDialog.Builder(this).setTitle("🎮 Game mode").setMessage(
+            "Low ping first, for PUBG, Free Fire, COD…\n\n• Mux off (game packets never wait behind downloads)\n• Fragment off\n• UDP never blocked\n• Smaller packets (MTU 1400)\n• Live ping on the main screen\n\nBest: WireGuard, Hysteria2, UDP Custom. Good: VLESS, VMess, Trojan, Shadowsocks. SSH over DNS can not carry games.\n\nTurning it off brings back your own settings.")
+            .setPositiveButton("OK", null).show()
+    }
+
+    private fun drawGame() {
+        val b = gameBtn ?: return
+        val on = Core.game(this)
+        b.background = fabBg(if (on) C.amber else C.card, if (on) C.amber else C.line)
+        b.alpha = if (on) 1f else 0.9f
+    }
     private lateinit var subCard: LinearLayout
     private var liveBtn: TextView? = null
 
@@ -410,7 +445,26 @@ class MainActivity : Base() {
     }
     private val onCore: () -> Unit = { drawState(); logAd.notifyDataSetChanged() }
 
-    override fun onResume() { super.onResume(); Core.listen(onCore); reload(); drawState(); ui.post(tick) }
+    override fun onResume() { super.onResume(); Core.listen(onCore); reload(); drawState(); ui.post(tick); drawGame(); autoUsage() }
+
+    /** Data used / limit / days left from the panel, refreshed quietly (configs are not touched). */
+    private fun autoUsage() {
+        val now = System.currentTimeMillis()
+        val due = Store.groups(this).filter { it.id != "default" && it.url.isNotEmpty() && now - (Store.str(this, "usage_at_" + it.id, "0").toLongOrNull() ?: 0) > 30 * 60_000L }
+        if (due.isEmpty()) return
+        due.forEach { Store.setStr(this, "usage_at_" + it.id, now.toString()) }
+        pool.execute {
+            for (g in due) {   // one at a time: Core.subInfo holds the last answer
+                val info = try { synchronized(Core) { Core.fetchSub(g.url, g.pin); Core.subInfo } } catch (e: Throwable) { null } ?: continue
+                runOnUiThread {
+                    if (isFinishing) return@runOnUiThread
+                    val gs = Store.groups(this); gs.firstOrNull { it.id == g.id }?.let { x -> x.up = info[0]; x.down = info[1]; x.total = info[2]; x.expire = info[3] }
+                    Store.saveGroups(this, gs)
+                    if (Store.tab == g.id) drawSubCard(gs.firstOrNull { it.id == g.id })
+                }
+            }
+        }
+    }
     override fun onPause() { super.onPause(); Core.unlisten(onCore); ui.removeCallbacks(tick) }
     override fun onDestroy() { super.onDestroy(); pool.shutdownNow() }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleIntent(intent) }
@@ -514,7 +568,7 @@ class MainActivity : Base() {
                 val s = (System.currentTimeMillis() - Core.since) / 1000
                 val t = String.format("%02d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
                 val sp = "   ↓ " + speed(Core.rxSpeed.toDouble()) + "   ↑ " + speed(Core.txSpeed.toDouble())
-                val pg = if (Core.live) "   · " + (if (Core.livePing > 0) "${Core.livePing} ms" else "ping…") else ""
+                val pg = if (Core.live || Core.game(this)) "   · " + (if (Core.livePing > 0) "${Core.livePing} ms" else "ping…") else ""
                 status.text = "● Connected · $t$sp   · " + Store.size(Core.sessRx + Core.sessTx) + pg
                 status.setTextColor(C.green)
             } else { lastRx = -1; status.setTextColor(C.muted) }
@@ -552,14 +606,15 @@ class MainActivity : Base() {
         val s = t.trim()
         if ((s.startsWith("http://") && Node.parse(s) == null) || s.startsWith("https://")) { addSub(s); return }
         val nodes = Node.parseMany(s)
-        if (nodes.isEmpty()) { toast("No config found (vless, vmess, trojan, ss, hysteria2, wireguard)"); return }
+        if (nodes.isEmpty()) { toast("No config found (vless, vmess, trojan, ss, hysteria2, wireguard, .ovpn)"); return }
         val g = "default"
         Store.add(this, g, nodes)
         Store.tab = g
         Core.log("Imported " + nodes.size + " config(s)")
         toast("Added " + nodes.size)
         reload()
-        if (nodes.size == 1 && nodes[0].locked) lockInfo(nodes[0])
+        if (nodes.size == 1 && nodes[0].type == "ovpn") { Store.profiles(this).lastOrNull()?.let { Store.select(this, it.id) }; toast("OpenVPN config added: tap ▶ to connect"); ad.notifyDataSetChanged() }
+        else if (nodes.size == 1 && nodes[0].locked) lockInfo(nodes[0])
         else if (nodes.size == 1) Store.profiles(this).lastOrNull()?.let { startActivity(Intent(this, EditActivity::class.java).putExtra("id", it.id)) }
     }
 
@@ -603,7 +658,8 @@ class MainActivity : Base() {
         Core.log("Updating " + g.name + "…")
         toast("Updating " + g.name + "…")
         pool.execute {
-            val r = try { Core.fetchSub(g.url, g.pin) } catch (e: Throwable) { null to (e.message ?: "error") }
+            var info: LongArray? = null
+            val r = try { synchronized(Core) { Core.fetchSub(g.url, g.pin).also { info = Core.subInfo } } } catch (e: Throwable) { null to (e.message ?: "error") }
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 swipe.isRefreshing = false
@@ -613,7 +669,7 @@ class MainActivity : Base() {
                     val gs = Store.groups(this); gs.firstOrNull { it.id == g.id }?.pin = r.second; Store.saveGroups(this, gs)
                     Core.log("Saved the panel certificate of " + g.name)
                 }
-                Core.subInfo?.let { u ->
+                info?.let { u ->
                     val gs = Store.groups(this); gs.firstOrNull { it.id == g.id }?.let { x -> x.up = u[0]; x.down = u[1]; x.total = u[2]; x.expire = u[3] }; Store.saveGroups(this, gs)
                 }
                 val l = Store.profiles(this).filter { it.group != g.id }.toMutableList()
@@ -678,6 +734,13 @@ class MainActivity : Base() {
         val n = p.node
         if (n?.locked == true) { lockInfo(n); return }   // a locked config is never shareable or copyable
         val link = n?.toLink() ?: p.link
+        if (n?.type == "ovpn") {   // OpenVPN: the .ovpn file itself
+            sheet(n.name, listOf(
+                Item("log", "Save as .ovpn file") { pendingSave = n.extra; saveFile.launch(n.name.replace(Regex("[^A-Za-z0-9 ._-]"), "").trim().ifEmpty { "config" } + ".ovpn") },
+                Item("share", "Share link") { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null)) },
+            ))
+            return
+        }
         val items = mutableListOf(
             Item("copy", "Copy link") { copyText(link) },
             Item("qr", "Show QR") { showQr(link) },
@@ -862,7 +925,7 @@ class MainActivity : Base() {
                 card.addView(rowIco("lock", C.amber) { lockInfo(n) })   // locked configs can't be shared, only viewed and deleted
             } else {
                 card.addView(rowIco("share", C.accent) { share(p) })
-                card.addView(rowIco("edit", C.accent) { startActivity(Intent(c, EditActivity::class.java).putExtra("id", p.id)) })
+                if (n?.type != "ovpn") card.addView(rowIco("edit", C.accent) { startActivity(Intent(c, EditActivity::class.java).putExtra("id", p.id)) })
             }
             card.addView(rowIco("trash", C.red) {
                 AlertDialog.Builder(c).setMessage("Delete " + (n?.name ?: "this config") + "?").setPositiveButton("Delete") { _, _ ->
