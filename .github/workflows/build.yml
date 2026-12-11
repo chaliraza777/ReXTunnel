@@ -119,20 +119,27 @@ jobs:
           if [ -z "$S" ]; then echo "::error::Could not read the signing certificate"; exit 1; fi
           echo "RX_SIG=$S" >> "$GITHUB_ENV"
 
+      - name: Version
+        id: ver
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then VN="${{ github.ref_name }}"; VN="${VN#v}"; else VN="0.1.${{ github.run_number }}"; fi
+          echo "vn=$VN" >> "$GITHUB_OUTPUT"
+
       - name: Build
         env:
           RX_VC: ${{ github.run_number }}
+          RX_VN: ${{ steps.ver.outputs.vn }}
         run: gradle assembleRelease --no-daemon
 
       - name: Rename
         run: |
           mkdir out
-          cp app/build/outputs/apk/release/*.apk "out/ReXTunnel-0.1.${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/release/*.apk "out/ReXTunnel-${{ steps.ver.outputs.vn }}.apk"
           ls out
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ReXTunnel-0.1.${{ github.run_number }}
+          name: ReXTunnel-${{ steps.ver.outputs.vn }}
           path: out/*.apk
 
       - name: Release
@@ -140,7 +147,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v0.1.{0}', github.run_number) }}
-          name: ReXTunnel ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v0.1.{0}', github.run_number) }} (test)
-          prerelease: true
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && format('ReX Tunnel {0}', github.ref_name) || format('ReXTunnel v0.1.{0} (test)', github.run_number) }}
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
           body_path: WHATSNEW.md
           files: out/*.apk
