@@ -337,22 +337,33 @@ class TunService : VpnService() {
 
     @Volatile private var hasNet = true
 
+    /**
+     * Wi-Fi ↔ mobile data. A change counts only when the phone's real network (not a VPN) gets a different
+     * interface or address: Android also reports small updates of the same network, and those must not reconnect.
+     */
     private fun watchNetwork(g: Int) {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         unwatchNetwork()
-        var last: Network? = null
+        var lastKey = ""
         var lost = false
+        fun isVpn(net: Network) = try { cm.getNetworkCapabilities(net)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true } catch (e: Exception) { false }
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(net: Network) {
-                if (!alive(g)) return
+                if (!alive(g) || isVpn(net)) return
+                hasNet = true
                 try { setUnderlyingNetworks(arrayOf(net)) } catch (e: Exception) { }
-                val was = last; last = net; hasNet = true
-                if ((was != null && was != net) || (was == null && lost)) events.offer("net")   // switched network, or internet is back
+            }
+            override fun onLinkPropertiesChanged(net: Network, lp: android.net.LinkProperties) {
+                if (!alive(g) || isVpn(net)) return
+                val key = (lp.interfaceName ?: "") + " " + lp.linkAddresses.map { it.address }.filterIsInstance<java.net.Inet4Address>().map { it.hostAddress ?: "" }.sorted().joinToString(",")
+                if (key.isBlank()) return
+                val was = lastKey; lastKey = key
+                if ((was.isNotEmpty() && was != key) || lost) { Core.log("Network changed (" + (lp.interfaceName ?: "?") + ")"); events.offer("net") }
                 lost = false
             }
             override fun onLost(net: Network) {
-                if (!alive(g) || net != last) return
-                last = null; hasNet = false; lost = true
+                if (!alive(g) || isVpn(net)) return
+                hasNet = false; lost = true; lastKey = ""
                 events.offer("lost")
             }
         }

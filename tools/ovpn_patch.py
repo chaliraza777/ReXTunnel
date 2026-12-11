@@ -18,3 +18,10 @@ R('    if (${CMAKE_SYSTEM_NAME} STREQUAL "Linux")\n        pkg_search_module(lib
   '    if (${CMAKE_SYSTEM_NAME} STREQUAL "Linux" AND NOT REX_ANDROID AND NOT REX_NODCO)\n        pkg_search_module(libcapng')
 open(p, 'w').write(s)
 print('patched', p)
+# Upstream's CMake template never defines HAVE_NETINET_TCP_H, so TCP_NODELAY is missing ("No kernel support"):
+# every small packet then waits (Nagle). Define it: lower ping on TCP OpenVPN.
+h = sys.argv[1] + '/config.h.cmake.in'
+t = open(h).read()
+assert '#undef HAVE_NETINET_TCP_H' in t
+open(h, 'w').write(t.replace('#undef HAVE_NETINET_TCP_H', '#define HAVE_NETINET_TCP_H 1'))
+print('patched', h)
