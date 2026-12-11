@@ -1,6 +1,4 @@
-ReX Tunnel 1.0.5
+ReX Tunnel 1.0.6
 
-- UDP Custom: now a single paste. Just paste the whole line (host:1-65535@user:pass) — no separate server/port fields.
-- UDP Custom speed settings moved to Settings → UDP Custom (Upload, Download, Disable Path MTU), matching HTTP Custom's defaults.
-- Bigger, clearer dropdown arrows so it's obvious which fields have options.
-- Redesigned connect button: larger, gradient, with a soft ring (green when connected).
+- Fixed: a saved UDP Custom config came back with the server and login swapped. Links are now written in the same order the panel uses (host:port@user:pass), and old swapped configs fix themselves when opened.
+- Dropdown arrow is now a soft transparent chevron instead of a filled box.

@@ -113,9 +113,8 @@ class EditActivity : Base() {
         r.background = press(C.card, dp(12).toFloat(), C.line, 1)
         r.setPadding(dp(14), dp(13), dp(14), dp(13))
         r.addView(label(opts.firstOrNull { it.first == cur }?.second ?: cur, 15f, C.text), lp(0, WRAP, 1f))
-        val chev = label("⌄", 26f, C.onAccent, true)
+        val chev = label("⌄", 26f, C.accent, true)
         chev.gravity = Gravity.CENTER
-        chev.background = box(C.accent, dp(9).toFloat())
         r.addView(chev, lp(dp(30), dp(30)))
         r.setOnClickListener {
             read()
@@ -228,7 +227,7 @@ class EditActivity : Base() {
             field("obfs", "Obfuscation password (salamander, empty = off)", n.obfs)
             field("pcs", "Certificate pin SHA-256 (self-signed server)", n.pcs)
         } else if (n.type == "udp") {
-            val line = if (n.addr.isNotEmpty()) n.addr + ":1-65535@" + n.id else ""
+            val line = if (n.addr.isNotEmpty()) n.addr + ":" + n.port + "@" + n.id else ""
             field("udpline", "UDP Custom line", line, hint = "host:1-65535@user:pass")
             note("Paste the whole UDP Custom line from your ReXUI panel — server, ports and login all in one. Speed is in Settings → UDP Custom.")
         } else if (n.type in Node.TUNNELS) {

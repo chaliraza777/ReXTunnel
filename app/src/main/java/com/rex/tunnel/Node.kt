@@ -106,7 +106,7 @@ class Node {
         }
         if (type == "udp") {
             val ui = id.split(':').joinToString(":") { enc(it) }
-            return "udpcustom://$ui@${hostPart()}:$port#$nm"
+            return "udpcustom://${hostPart()}:$port@$ui#$nm"   // same order as the panel line: host:port@user:pass
         }
         if (type == "wg") {
             val q = LinkedHashMap<String, String>()
@@ -415,7 +415,13 @@ class Node {
             val t = line.trim()
             val at = t.indexOf('@')
             if (at < 0) return null
-            val hp = t.substring(0, at); val auth = t.substring(at + 1)
+            var hp = t.substring(0, at); var auth = t.substring(at + 1)
+            // Older links were written the other way round (user:pass@host:port): put the host back on the left.
+            fun looksHost(x: String): Boolean {
+                val h = if (x.startsWith("[")) x.substring(1, (x.indexOf(']') + 1).coerceAtLeast(1)) else x.substringBefore(':')
+                return h.contains('.') || x.startsWith("[")
+            }
+            if (!looksHost(hp) && looksHost(auth)) { val k = hp; hp = auth; auth = k }
             if (!auth.contains(':')) return null
             val n = Node()
             n.type = "udp"
