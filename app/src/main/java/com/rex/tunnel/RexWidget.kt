@@ -25,11 +25,11 @@ class RexWidget : AppWidgetProvider() {
             val v = RemoteViews(c.packageName, R.layout.widget)
             val n = Store.selected(c)?.node
             val on = Core.state == Core.ON
-            v.setImageViewResource(R.id.w_icon, if (on) R.drawable.ic_power_on else R.drawable.ic_power_off)
-            v.setTextViewText(R.id.w_status, when (Core.state) {
-                Core.ON -> "Connected · " + (n?.name?.ifEmpty { "" } ?: "")
+            v.setImageViewResource(R.id.w_icon, if (on) R.drawable.ic_toggle_on else R.drawable.ic_toggle_off)
+            v.setTextViewText(R.id.w_label, when (Core.state) {
+                Core.ON -> "Connected"
                 Core.CONNECTING -> "Connecting…"
-                else -> n?.name?.ifEmpty { "Tap to connect" } ?: "No config"
+                else -> "Rex Toggle"
             })
             val pi = PendingIntent.getBroadcast(c, 7, Intent(c, RexWidget::class.java).setAction(TOGGLE),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
