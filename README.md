@@ -24,11 +24,16 @@ Everything runs straight to **your own server** — there are no payload, bug-ho
 | Proxy | SOCKS5, HTTP proxy |
 | UDP | Hysteria2 (port hopping + salamander), WireGuard, UDP Custom |
 | DNS tunnels | SlowDNS (DNSTT), VayDNS, Slipstream, V2Ray + DNS |
+| OpenVPN | Import the `.ovpn` file from your panel and connect (real OpenVPN 2.6 engine; the file runs as it is) |
 
 ## Features
 
 - **Add any way** — paste a link, scan a QR, import a file, "Open with", or add a **subscription** (its own tab, pull to refresh). Tap a `rexssh`-free config to connect.
 - **Subscriptions** show data used / limit / days left; each config shows its own data usage.
+- **Auto reconnect** (on by default): retries every 3 s, reconnects in about a second when Wi-Fi ↔ mobile data changes, and by itself when the server stops answering. **Disconnect always stops every engine.**
+- **🎮 Game mode**: low-ping settings in one tap (Mux / Fragment off, UDP never blocked, MTU 1400, live ping).
+- **DNS tunnels on Wi-Fi**: if the network blocks DNS on port 53, the app switches to DNS over HTTPS by itself.
+- **Rex Toggle widget** (looks like an app icon) to connect / stop from the home screen.
 - **Ping** every config, or turn on continuous ping (⚡) in the log. Live **speed + session data** in the notification.
 - **Quick Settings toggle** and app-icon shortcuts to connect/stop. **Per-app proxy**, connect on start, proxy tethering.
 - **Locked config export** for providers: hide your server details and optionally lock to a device, set an expiry, or block root / packet sniffers / virtual apps. Locked configs open only in the original signed app.
@@ -40,13 +45,13 @@ ReXUI panels hand these configs out ready-made — add your subscription link in
 
 ## Build
 
-GitHub Actions builds the APK ([`.github/workflows/build.yml`](.github/workflows/build.yml)): it pulls the Xray core ([AndroidLibXrayLite](https://github.com/2dust/AndroidLibXrayLite)) and builds the DNS-tunnel engines (dnstt, VayDNS, Slipstream) and the UDP Custom client from source. Release builds are obfuscated (R8).
+GitHub Actions builds the APK ([`.github/workflows/build.yml`](.github/workflows/build.yml)): it pulls the Xray core ([AndroidLibXrayLite](https://github.com/2dust/AndroidLibXrayLite)) and builds the DNS-tunnel engines (dnstt, VayDNS, Slipstream), the UDP Custom client and OpenVPN (with OpenSSL, Android build) from source. Release builds are obfuscated (R8).
 
 - `[release]` commit → real release, version from the `VERSION` file.
 - `[beta]` commit → test pre-release `v0.1.<run>`.
 
 ## Credits
 
-Xray core via [AndroidLibXrayLite](https://github.com/2dust/AndroidLibXrayLite). DNS tunnels: [dnstt](https://www.bamsoftware.com/software/dnstt/), VayDNS, Slipstream. SSH via [JSch (mwiede)](https://github.com/mwiede/jsch).
+Xray core via [AndroidLibXrayLite](https://github.com/2dust/AndroidLibXrayLite). [OpenVPN 2.6](https://github.com/OpenVPN/openvpn) with [OpenSSL](https://github.com/openssl/openssl). DNS tunnels: [dnstt](https://www.bamsoftware.com/software/dnstt/), VayDNS, Slipstream. SSH via [JSch (mwiede)](https://github.com/mwiede/jsch).
 
 > ReX Tunnel is for connecting to servers you own or are allowed to use.
