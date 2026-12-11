@@ -105,6 +105,7 @@ class TunService : VpnService() {
             foreground("Connected · " + n.name)
             profId = p?.id ?: ""
             QuickTile.refresh(this)
+            RexWidget.refresh(this)
             meter()
             val ms = Core.tunnelPing(this)
             Core.log(if (ms > 0) "Ping $ms ms" else "Ping test failed (the server may still work)")
@@ -230,6 +231,7 @@ class TunService : VpnService() {
         if (Core.state != Core.OFF) { Core.go(Core.OFF); if (why != null) Core.log(why) }
         try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (e: Throwable) { }
         QuickTile.refresh(this)
+        RexWidget.refresh(this)
         stopSelf()
     }
 

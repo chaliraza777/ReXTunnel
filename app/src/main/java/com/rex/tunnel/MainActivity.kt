@@ -77,6 +77,7 @@ class MainActivity : Base() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.tab = Store.str(this, "tab", "default")   // remember the last subscription tab across restarts
+        maybeCheckUpdate()
         val frame = FrameLayout(this)
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
@@ -274,7 +275,10 @@ class MainActivity : Base() {
         if (g != null) add("refresh", "Update subscription") { update(g) }
         add("link", "Add subscription") { addSub() }
         add("log", "Import from file") { openFile.launch(arrayOf("*/*")) }
-        add("share", "Export this tab to file") { if (list.isEmpty()) toast("No configs here") else saveText(Store.groups(this).firstOrNull { it.id == Store.tab }?.name ?: "configs", list.mapNotNull { it.node?.toLink() ?: it.link }.joinToString("\n")) }
+        add("share", "Export this tab to file") {
+            val lines = list.filter { it.node?.locked != true }.mapNotNull { it.node?.toLink() ?: it.link }   // locked configs are never exported
+            if (lines.isEmpty()) toast("Nothing to export here") else saveText(Store.groups(this).firstOrNull { it.id == Store.tab }?.name ?: "configs", lines.joinToString("\n"))
+        }
         add("trash", "Delete configs that failed", C.red) { deleteFailed() }
         pw.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
         pw.elevation = dp(12).toFloat()
@@ -437,6 +441,22 @@ class MainActivity : Base() {
         dots.forEachIndexed { i, v ->
             v.background = box(if (i == p) C.accent else C.line, dp(3).toFloat())
             v.layoutParams = (v.layoutParams as LinearLayout.LayoutParams).also { it.width = dp(if (i == p) 18 else 6) }
+        }
+    }
+
+    /** Quiet update check at most once a day; a newer version shows a tappable banner (toast). */
+    private fun maybeCheckUpdate() {
+        val now = System.currentTimeMillis()
+        val last = Store.str(this, "upchk", "0").toLongOrNull() ?: 0
+        if (now - last < 86_400_000L) return
+        Store.setStr(this, "upchk", now.toString())
+        Update.check(this) { info ->
+            if (!isFinishing && info != null && info.newer) {
+                AlertDialog.Builder(this).setTitle("Update available")
+                    .setMessage("ReX Tunnel v" + info.latest + " is available (you have v" + info.current + ").")
+                    .setPositiveButton("Download") { _, _ -> try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.url))) } catch (e: Exception) {} }
+                    .setNegativeButton("Later", null).show()
+            }
         }
     }
 
@@ -643,15 +663,15 @@ class MainActivity : Base() {
 
     private fun share(p: Profile) {
         val n = p.node
+        if (n?.locked == true) { lockInfo(n); return }   // a locked config is never shareable or copyable
         val link = n?.toLink() ?: p.link
         val items = mutableListOf(
-            Item("copy", if (n?.locked == true) "Copy locked link" else "Copy link") { copyText(link) },
+            Item("copy", "Copy link") { copyText(link) },
             Item("qr", "Show QR") { showQr(link) },
             Item("share", "Share") { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null)) },
+            Item("log", "Save to file") { saveText(n?.name ?: "config", link) },
         )
-        items.add(Item("log", "Save to file") { saveText(n?.name ?: "config", link) })
-        if (n != null && !n.locked) items.add(Item("lock", "Export locked config", C.amber) { exportLocked(n) })
-        if (n?.locked == true) items.add(Item("info", "Lock rules") { lockInfo(n) })
+        if (n != null) items.add(Item("lock", "Export locked config", C.amber) { exportLocked(n) })
         sheet(n?.name ?: "", items)
     }
 
@@ -825,9 +845,12 @@ class MainActivity : Base() {
             if (used > 0) r3.addView(pill("⇅ " + Store.size(used), C.muted), lp(WRAP, WRAP).also { it.marginStart = dp(6) })
             col.addView(r3)
             card.addView(col, lp(0, WRAP, 1f))
-            card.addView(rowIco("share", C.accent) { share(p) })
-            if (n?.locked == true) card.addView(rowIco("lock", C.amber) { lockInfo(n) })
-            else card.addView(rowIco("edit", C.accent) { startActivity(Intent(c, EditActivity::class.java).putExtra("id", p.id)) })
+            if (n?.locked == true) {
+                card.addView(rowIco("lock", C.amber) { lockInfo(n) })   // locked configs can't be shared, only viewed and deleted
+            } else {
+                card.addView(rowIco("share", C.accent) { share(p) })
+                card.addView(rowIco("edit", C.accent) { startActivity(Intent(c, EditActivity::class.java).putExtra("id", p.id)) })
+            }
             card.addView(rowIco("trash", C.red) {
                 AlertDialog.Builder(c).setMessage("Delete " + (n?.name ?: "this config") + "?").setPositiveButton("Delete") { _, _ ->
                     Store.saveProfiles(c, Store.profiles(c).filter { it.id != p.id }); reload()

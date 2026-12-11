@@ -22,7 +22,7 @@ object Core {
     var name = ""
     val logs = ArrayList<String>()
     private val listeners = ArrayList<() -> Unit>()
-    private val main = Handler(Looper.getMainLooper())
+    val main = Handler(Looper.getMainLooper())
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
 
     fun listen(f: () -> Unit) { listeners.add(f) }

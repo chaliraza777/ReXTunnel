@@ -234,5 +234,19 @@ class SettingsActivity : Base() {
         row("ReX Tunnel " + (try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "" }), "github.com/chaliraza777/ReXTunnel", null) {
             try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/chaliraza777/ReXTunnel"))) } catch (e: Exception) { }
         }
+        row("Check for updates", "Look for a newer version on GitHub", null) {
+            toast("Checking…")
+            Update.check(this) { info ->
+                if (isFinishing) return@check
+                when {
+                    info == null -> toast("Could not check (no internet?)")
+                    info.newer -> AlertDialog.Builder(this).setTitle("Update available")
+                        .setMessage("A newer version is available.\n\nYou have v" + info.current + "\nLatest is v" + info.latest + (if (info.notes.isNotBlank()) "\n\n" + info.notes else ""))
+                        .setPositiveButton("Download") { _, _ -> try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.url))) } catch (e: Exception) {} }
+                        .setNegativeButton("Later", null).show()
+                    else -> toast("You're on the latest version (v" + info.current + ")")
+                }
+            }
+        }
     }
 }
