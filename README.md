@@ -32,7 +32,6 @@ Everything runs straight to **your own server** — there are no payload, bug-ho
 - **Subscriptions** show data used / limit / days left; each config shows its own data usage.
 - **Auto reconnect** (on by default): retries every 3 s, reconnects in about a second when Wi-Fi ↔ mobile data changes, and by itself when the server stops answering. **Disconnect always stops every engine.**
 - **🎮 Game mode**: low-ping settings in one tap (Mux / Fragment off, UDP never blocked, MTU 1400, live ping).
-- **DNS tunnels on Wi-Fi**: if the network blocks DNS on port 53, the app switches to DNS over HTTPS by itself.
 - **Rex Toggle widget** (looks like an app icon) to connect / stop from the home screen.
 - **Ping** every config, or turn on continuous ping (⚡) in the log. Live **speed + session data** in the notification.
 - **Quick Settings toggle** and app-icon shortcuts to connect/stop. **Per-app proxy**, connect on start, proxy tethering.

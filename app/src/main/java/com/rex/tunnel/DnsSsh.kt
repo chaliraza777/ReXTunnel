@@ -31,7 +31,7 @@ class DnsSsh(private val c: Context, private val n: Node, private val resOne: St
     private var mode = n.dnsMode
     private fun transport(res: String, raw: String): List<String> = when (mode) {
         "dot" -> listOf("-dot", if (res.substringAfterLast(':', "") == "53") res.substringBeforeLast(':') + ":853" else res)
-        "doh" -> listOf("-doh", if (raw.startsWith("https://")) raw else "https://" + dohHost(res.substringBeforeLast(':')) + "/dns-query")
+        "doh" -> listOf("-doh", if (raw.startsWith("https://")) raw else "https://" + res.substringBeforeLast(':') + "/dns-query")
         else -> listOf("-udp", res)
     }
 
@@ -56,41 +56,13 @@ class DnsSsh(private val c: Context, private val n: Node, private val resOne: St
             (if (n.type == "vay") listOf("-record-type", n.rtype) else listOf("-dnstt-compat")) +
             (if (n.qlen > 0) listOf("-max-qname-len", n.qlen.toString()) else listOf()) +
             (if (n.rps > 0) listOf("-rps", n.rps.toString()) else listOf()) + (if (mode == "udp") vayTune else listOf())
-        else -> listOf(bin) + transport(res[0], raw) + listOf("-pubkey", n.pbk, n.ns, "127.0.0.1:$local")
+        else -> listOf(bin) + transport(res[0], raw) + (if (mode != "udp") listOf("-utls", "Chrome") else listOf()) + listOf("-pubkey", n.pbk, n.ns, "127.0.0.1:$local")
     }
 
     private fun say(t: String) { if (!quiet) Core.log(t) }
 
-    /** Resolvers whose certificate covers their IP, so DNS over HTTPS works straight to the IP. Others: Cloudflare. */
-    private fun dohHost(ip: String): String = if (ip in setOf("1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112", "94.140.14.14", "94.140.15.15")) ip else "1.1.1.1"
 
-    /** Does the resolver answer a query for the tunnel domain on UDP 53? (2 tries, 2.5 s each) */
-    private fun probe(res: String, ns: String): Boolean {
-        if (ns.isEmpty()) return true
-        val host = res.substringBeforeLast(':').trim('[', ']'); val port = res.substringAfterLast(':').toIntOrNull() ?: 53
-        val rnd = java.util.Random()
-        val q = java.io.ByteArrayOutputStream()
-        val id = rnd.nextInt(65536)
-        q.write(id shr 8); q.write(id and 255); q.write(1); q.write(0); q.write(0); q.write(1); repeat(6) { q.write(0) }
-        val label = (1..10).map { "abcdefghijklmnopqrstuvwxyz234567"[rnd.nextInt(32)] }.joinToString("")
-        for (part in listOf(label) + ns.trim('.').split('.')) { val b = part.toByteArray(); q.write(b.size); q.write(b) }
-        q.write(0); q.write(0); q.write(16); q.write(0); q.write(1)   // TXT, IN
-        val pkt = q.toByteArray()
-        return try {
-            java.net.DatagramSocket().use { s ->
-                s.soTimeout = 2500
-                val to = java.net.InetSocketAddress(InetAddress.getByName(host), port)
-                repeat(2) {
-                    s.send(java.net.DatagramPacket(pkt, pkt.size, to))
-                    val buf = ByteArray(1500); val r = java.net.DatagramPacket(buf, buf.size)
-                    try {
-                        while (true) { s.receive(r); if (r.length >= 12 && ((buf[0].toInt() and 255) shl 8 or (buf[1].toInt() and 255)) == id) return true }
-                    } catch (e: java.net.SocketTimeoutException) { }
-                }
-                false
-            }
-        } catch (e: Exception) { true }   // could not even try (no network yet): leave it to the engine
-    }
+
 
     override fun start() {
         val lib = when { n.type == "slip" -> "libslipstream.so"; n.type == "vay" || n.fast -> "libvaydns.so"; else -> "libdnstt.so" }
@@ -99,16 +71,12 @@ class DnsSsh(private val c: Context, private val n: Node, private val resOne: St
         if (n.type != "slip" && n.pbk.isEmpty()) throw Exception("The public key is missing")
         val raws = if (n.type == "slip") n.resList else listOf(resOne ?: n.resList[0])
         val res = raws.map { resolve(it) }
-        // Auto: many Wi-Fi routers and home ISPs take over port 53 and break the tunnel. If the resolver gives no
-        // answer on UDP 53, use DNS over HTTPS (port 443) instead. Slipstream talks UDP only.
-        mode = n.dnsMode
-        if (mode == "udp" && n.type != "slip" && !probe(res[0], n.ns)) {
-            mode = "doh"
-            say(nm + tag + ": no answer on UDP 53 (this network blocks it) → using DNS over HTTPS")
-        }
+        mode = n.dnsMode   // exactly as set in the config (UDP 53 unless DoT / DoH was chosen)
         val local = UdpCustom.freePort()
         say(nm + tag + " · " + n.ns + " via " + res.joinToString(", ") + if (n.fast && n.type != "vay") " (fast engine)" else "")
-        val p = Procs.add(ProcessBuilder(cmd(bin.absolutePath, res, raws[0], local)).redirectErrorStream(true).start())
+        val pb = ProcessBuilder(cmd(bin.absolutePath, res, raws[0], local)).redirectErrorStream(true)
+        pb.environment()["SSL_CERT_DIR"] = "/system/etc/security/cacerts"   // DoH / DoT: trust the same certificates as the phone
+        val p = Procs.add(pb.start())
         proc = p
         if (dead) { Procs.stop(p); throw Exception("stopped") }
         Thread { try { p.inputStream.bufferedReader().forEachLine { l -> val s = l.trim(); if (s.isNotEmpty() && !s.contains("debug", true)) say(nm + tag + ": " + s.take(160)) } } catch (e: Exception) { } }.start()
