@@ -92,7 +92,7 @@ object Core {
         }
         o.put("inbounds", ins)
         val outs = JSONArray()
-        val tcpOnly = localPort > 0 && n.type in setOf("dnstt", "vay", "slip", "ssh")   // SSH carries TCP only
+        val tcpOnly = localPort > 0 && n.type in setOf("dnstt", "vay", "slip")   // SSH carries TCP only
         val rules = JSONArray()
         val plain = n.plain && localPort == 0
         // VLESS / Trojan without TLS (your own server, e.g. port 80 / CDN): Xray 26 only allows them to a local address.

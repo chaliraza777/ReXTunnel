@@ -60,7 +60,6 @@ class Node {
         if (type == "udp") return "(UDP Custom)"
         if (type in DNS) return "(SSH · " + DNS[type] + ")"
         if (type == "v2dns") return "(V2Ray + DNS)"
-        if (type == "ssh") return "(" + (SSHMODES[mode] ?: "SSH") + ")"
         if (type == "socks") return "(SOCKS5" + (if (sec == "tls") " + TLS" else "") + ")"
         if (type == "http") return "(HTTP proxy" + (if (sec == "tls") " + TLS" else "") + ")"
         val t = mapOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks")[type] ?: type
@@ -116,10 +115,6 @@ class Node {
             if (psk.isNotEmpty()) q["presharedkey"] = psk
             q["mtu"] = mtu.toString()
             return "wireguard://${enc(id)}@${hostPart()}:$port?" + q.entries.joinToString("&") { it.key + "=" + enc(it.value) } + "#$nm"
-        }
-        if (type == "ssh") {
-            val ui = id.split(':').joinToString(":") { enc(it) }
-            return "rexssh://$ui@${hostPart()}:$port?mode=" + mode.ifEmpty { "tls" } + "#$nm"
         }
         if (type == "socks" || type == "http") {
             val q = if (sec == "tls") "?security=tls" + (if (sni.isNotEmpty()) "&sni=" + enc(sni) else "") else ""
@@ -251,7 +246,6 @@ class Node {
                     link.startsWith("slipnet://") -> slipnet(link)
                     link.startsWith("rexdns://") -> rexdns(link)
                     link.startsWith("rext://") -> Lock.open(link)?.let { o -> parse(o.optString("l"))?.also { n -> if (n.locked) return null; n.lockBlob = link.substringBefore('#'); n.lock = o } }
-                    link.startsWith("rexssh://") -> rexssh(link)
                     link.startsWith("socks://") || link.startsWith("socks5://") || link.startsWith("http://") -> proxy(link)
                     link.startsWith("udpcustom://") -> udpLine(link.substringAfter("://").substringBefore('#'), dec(link.substringAfter('#', "")))
                     !link.contains("://") && link.contains('@') -> udpLine(link, "")
@@ -304,19 +298,6 @@ class Node {
             n.mode = q("mode")
             n.extra = q("extra")
             if (n.type == "vless") n.venc = q("encryption").ifEmpty { "none" }
-            return n
-        }
-
-        /** rexssh://user:pass@your.server:443?mode=tls|wstls|ws#name (ReXUI). The server's own name is SNI and Host; nothing else can be set. */
-        private fun rexssh(link: String): Node? {
-            val u = Uri.parse(link)
-            val n = Node()
-            n.type = "ssh"
-            n.addr = (u.host ?: return null).trim('[', ']')
-            n.port = if (u.port > 0) u.port else 443
-            n.id = (u.encodedUserInfo ?: return null).split(':').joinToString(":") { dec(it) }
-            n.mode = (u.getQueryParameter("mode") ?: "tls").takeIf { it in SSHMODES } ?: return null
-            n.name = dec(u.encodedFragment)
             return n
         }
 
@@ -386,11 +367,6 @@ class Node {
         val DNS = linkedMapOf("dnstt" to "SlowDNS", "vay" to "VayDNS", "slip" to "Slipstream")
         /** Every DNS tunnel type: the SSH ones and V2Ray + DNS (VLESS inside dnstt, ReXUI "DNS users"). */
         val TUNNELS = LinkedHashMap(DNS).also { it["v2dns"] = "V2Ray + DNS" }
-        val SSHMODES = linkedMapOf("tls" to "SSH TLS", "wstls" to "SSH WS TLS", "ws" to "SSH WS")
-
-        /** The fixed WebSocket request ReX Tunnel sends for SSH WS / WS TLS (shown read-only in the app and the log). */
-        fun sshPayload(host: String, key: String = "(random)") =
-            "GET / HTTP/1.1\r\nHost: $host\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\nUser-Agent: ReXTunnel\r\n\r\n"
         val RTYPES = listOf("txt", "cname", "a", "aaaa", "mx", "ns", "srv", "caa", "null")
 
         /** slipnet:// link from ReXUI / SlipGate (base64 of fields joined by |): the SSH-over-DNS kinds. */

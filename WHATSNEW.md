@@ -1,3 +1,1 @@
-- SSH TLS / WS: the editor shows what is used, locked: TLS (SNI) and the exact payload
-- Logs show it too on connect: TLS version + SNI, the payload and the server reply
-- ＋ menu: one "Add manual config" (pick any protocol inside)
+- Removed SSH TLS / SSH WS TLS / SSH WS (rexssh) from the app

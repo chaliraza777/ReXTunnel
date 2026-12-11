@@ -40,7 +40,6 @@
                 <data android:scheme="hy2" />
                 <data android:scheme="wireguard" />
                 <data android:scheme="rexdns" />
-                <data android:scheme="rexssh" />
                 <data android:scheme="slipnet" />
                 <data android:scheme="udpcustom" />
             </intent-filter>

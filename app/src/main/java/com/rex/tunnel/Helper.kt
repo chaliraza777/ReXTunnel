@@ -13,10 +13,9 @@ interface Helper {
     fun stop()
 
     companion object {
-        fun needs(n: Node) = n.type == "udp" || n.type == "ssh" || n.type in Node.TUNNELS
+        fun needs(n: Node) = n.type == "udp" || n.type in Node.TUNNELS
         fun of(c: android.content.Context, n: Node, quiet: Boolean = false): Helper? = when (n.type) {
             "udp" -> UdpCustom(c, n)
-            "ssh" -> DnsSsh(c, n, quiet = quiet)            // SSH TLS / WS TLS / WS
             "slip" -> DnsSsh(c, n, quiet = quiet)          // Slipstream uses all resolvers itself (multipath)
             "dnstt", "vay", "v2dns" -> if (n.par > 1 && !quiet) Multi(c, n) else DnsSsh(c, n, quiet = quiet)
             else -> null
