@@ -1,15 +1,52 @@
-<p align="center"><img src="docs/logo.png" alt="ReXTunnel" width="140"></p>
+<p align="center"><img src="docs/logo.png" alt="ReX Tunnel" width="120"></p>
 
-# ReXTunnel
+<h1 align="center">ReX Tunnel</h1>
 
-A simple, open source VPN client for **your own servers**: ReXUI panels and any V2Ray panel.
+<p align="center">A simple, fast, open-source VPN client for <b>your own servers</b> — ReXUI panels and any V2Ray panel.<br>Light &amp; dark theme. Android 10+.</p>
 
-- **Protocols:** VLESS, VMess, Trojan, Shadowsocks, Hysteria2 (port hopping, obfs) and WireGuard (Xray core), with TCP, WebSocket, gRPC, XHTTP, HTTPUpgrade, TLS and Reality.
-- **Import:** copy a link and tap 📋, scan a QR, or add a **subscription** (each one gets its own tab, long press to update).
-- **Edit** every field by hand. Host and SNI can only be your own server.
-- **Swipe** to the live log. Ping test for every config. What's my IP.
-- **Settings:** IPv6, bypass LAN, proxy tethering, DNS, sniffing, Mux, Fragment.
+<p align="center">
+<a href="https://github.com/chaliraza777/ReXTunnel/releases/latest"><img src="https://img.shields.io/github/v/release/chaliraza777/ReXTunnel?label=download" alt="Latest release"></a>
+</p>
 
-Coming next: UDP Custom, SSH over DNS tunnels (SlowDNS / DNSTT, VayDNS, Slipstream).
+---
 
-Built on [AndroidLibXrayLite](https://github.com/2dust/AndroidLibXrayLite) (Xray core). Needs Android 10 or newer.
+## Download
+
+Get the latest APK from the [**Releases**](https://github.com/chaliraza777/ReXTunnel/releases/latest) page and install it. Works on Android 10 (SDK 29) and newer, `arm64-v8a` and `armeabi-v7a`.
+
+## Protocols
+
+Everything runs straight to **your own server** — there are no payload, bug-host or custom-SNI tricks.
+
+| Group | Types |
+|-------|-------|
+| V2Ray | VLESS (TCP / WS / gRPC / XHTTP / HTTPUpgrade / Reality / Vision / Encryption), VMess, Trojan, Shadowsocks |
+| Proxy | SOCKS5, HTTP proxy |
+| UDP | Hysteria2 (port hopping + salamander), WireGuard, UDP Custom |
+| DNS tunnels | SlowDNS (DNSTT), VayDNS, Slipstream, V2Ray + DNS |
+
+## Features
+
+- **Add any way** — paste a link, scan a QR, import a file, "Open with", or add a **subscription** (its own tab, pull to refresh). Tap a `rexssh`-free config to connect.
+- **Subscriptions** show data used / limit / days left; each config shows its own data usage.
+- **Ping** every config, or turn on continuous ping (⚡) in the log. Live **speed + session data** in the notification.
+- **Quick Settings toggle** and app-icon shortcuts to connect/stop. **Per-app proxy**, connect on start, proxy tethering.
+- **Locked config export** for providers: hide your server details and optionally lock to a device, set an expiry, or block root / packet sniffers / virtual apps. Locked configs open only in the original signed app.
+- Edit every field by hand; Host and SNI stay your own server.
+
+## For providers (ReXUI)
+
+ReXUI panels hand these configs out ready-made — add your subscription link in the app and everything fills in. Works with any standard V2Ray subscription too.
+
+## Build
+
+GitHub Actions builds the APK ([`.github/workflows/build.yml`](.github/workflows/build.yml)): it pulls the Xray core ([AndroidLibXrayLite](https://github.com/2dust/AndroidLibXrayLite)) and builds the DNS-tunnel engines (dnstt, VayDNS, Slipstream) and the UDP Custom client from source. Release builds are obfuscated (R8).
+
+- `[release]` commit → real release, version from the `VERSION` file.
+- `[beta]` commit → test pre-release `v0.1.<run>`.
+
+## Credits
+
+Xray core via [AndroidLibXrayLite](https://github.com/2dust/AndroidLibXrayLite). DNS tunnels: [dnstt](https://www.bamsoftware.com/software/dnstt/), VayDNS, Slipstream. SSH via [JSch (mwiede)](https://github.com/mwiede/jsch).
+
+> ReX Tunnel is for connecting to servers you own or are allowed to use.
