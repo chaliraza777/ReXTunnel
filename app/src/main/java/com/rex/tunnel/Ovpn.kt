@@ -74,8 +74,9 @@ class Ovpn(
         }
     }
 
-    /** Wi-Fi ↔ mobile data: OpenVPN reconnects on the new network by itself. */
-    fun networkChange() { try { send("network-change\n") } catch (e: Exception) { } }
+    /** Wi-Fi ↔ mobile data. TCP: the old connection died with the old network, so restart it now (about 1 s; the VPN
+     *  interface is kept). UDP: OpenVPN moves the same session to the new network. */
+    fun networkChange() { try { send(if (n.net == "tcp") "signal SIGUSR1\n" else "network-change\n") } catch (e: Exception) { } }
 
     fun stop() {
         dead = true
@@ -108,7 +109,9 @@ class Ovpn(
                 while (true) {
                     val nl = sb.indexOf("\n"); if (nl < 0) break
                     val l = sb.substring(0, nl).trim(); sb.delete(0, nl + 1)
-                    if (l.startsWith(">NEED-OK:")) { needOk(l, fds); if (l.contains("'PROTECTFD'")) fds = null } else line(l)
+                    if (l.startsWith(">NEED-OK:")) { needOk(l, fds); if (l.contains("'PROTECTFD'")) fds = null }
+                    else if (l.startsWith("PROTECTFD:")) { protectAll(fds); fds = null }   // answer to network-change
+                    else line(l)
                 }
             }
         } catch (e: Exception) { }
@@ -121,12 +124,7 @@ class Ovpn(
         val f = v.split(' ').filter { it.isNotEmpty() }
         try {
             when (k) {
-                "PROTECTFD" -> {
-                    fds?.forEach { fd ->
-                        try { ParcelFileDescriptor.dup(fd).use { protect(it.fd) } } catch (e: Exception) { }
-                        try { android.system.Os.close(fd) } catch (e: Exception) { }
-                    }
-                }
+                "PROTECTFD" -> protectAll(fds)
                 "IFCONFIG" -> {   // ip netmask-or-peer mtu topology
                     cur.ip = f[0]
                     cur.mtu = f.getOrNull(2)?.toIntOrNull() ?: 1500
@@ -155,8 +153,17 @@ class Ovpn(
         send("needok '$k' ok\n")
     }
 
+    /** Keep OpenVPN's own socket out of the VPN, then close our copy of it. */
+    private fun protectAll(fds: Array<FileDescriptor>?) {
+        fds?.forEach { fd ->
+            try { ParcelFileDescriptor.dup(fd).use { protect(it.fd) } } catch (e: Exception) { }
+            try { android.system.Os.close(fd) } catch (e: Exception) { }
+        }
+    }
+
     private fun line(l: String) {
         when {
+            l.startsWith(">HOLD:") -> send("hold release\n")   // also after every restart
             l.startsWith(">BYTECOUNT:") -> { val p = l.substringAfter(':').split(','); rx = p.getOrNull(0)?.toLongOrNull() ?: rx; tx = p.getOrNull(1)?.toLongOrNull() ?: tx }
             l.startsWith(">STATE:") -> {
                 val st = l.substringAfter(':').split(',').getOrNull(1) ?: return

@@ -84,10 +84,11 @@ jobs:
             abi=${a%%:*}; ot=${a#*:}
             rm -rf /tmp/ossl && cp -r /tmp/ossl-src /tmp/ossl
             ( cd /tmp/ossl && export PATH=$TC/bin:$PATH ANDROID_NDK_ROOT=$NDK \
-              && ./Configure $ot -D__ANDROID_API__=26 no-shared no-tests --prefix=/tmp/ossl-$abi --libdir=lib > /dev/null \
+              && ./Configure $ot -D__ANDROID_API__=26 -Wno-macro-redefined no-shared no-tests --prefix=/tmp/ossl-$abi --libdir=lib > /dev/null \
               && make -j4 build_libs > /dev/null && make install_dev > /dev/null )
             O=/tmp/ossl-$abi
-            cmake -S /tmp/ovpn -B /tmp/ovpn/b-$abi -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=$abi -DANDROID_PLATFORM=26 \
+            # pkg-config must see only this OpenSSL (the runner's own one adds zstd / jitterentropy)
+            PKG_CONFIG_LIBDIR=$O/lib/pkgconfig PKG_CONFIG_PATH= cmake -S /tmp/ovpn -B /tmp/ovpn/b-$abi -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=$abi -DANDROID_PLATFORM=26 \
               -DREX_ANDROID=ON -DUNSUPPORTED_BUILDS=ON -DENABLE_LZ4=OFF -DENABLE_LZO=OFF -DENABLE_PKCS11=OFF -DUSE_WERROR=OFF -DBUILD_TESTING=OFF \
               -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR=$O -DOPENSSL_USE_STATIC_LIBS=TRUE -DOPENSSL_INCLUDE_DIR=$O/include \
               -DOPENSSL_CRYPTO_LIBRARY=$O/lib/libcrypto.a -DOPENSSL_SSL_LIBRARY=$O/lib/libssl.a > /tmp/ovpn-cmake-$abi.log || { cat /tmp/ovpn-cmake-$abi.log; exit 1; }
