@@ -568,7 +568,7 @@ class MainActivity : Base() {
                 val s = (System.currentTimeMillis() - Core.since) / 1000
                 val t = String.format("%02d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
                 val sp = "   ↓ " + speed(Core.rxSpeed.toDouble()) + "   ↑ " + speed(Core.txSpeed.toDouble())
-                val pg = if (Core.live || Core.game(this)) "   · " + (if (Core.livePing > 0) "${Core.livePing} ms" else "ping…") else ""
+                val pg = if (Core.live || Core.game(this@MainActivity)) "   · " + (if (Core.livePing > 0) "${Core.livePing} ms" else "ping…") else ""
                 status.text = "● Connected · $t$sp   · " + Store.size(Core.sessRx + Core.sessTx) + pg
                 status.setTextColor(C.green)
             } else { lastRx = -1; status.setTextColor(C.muted) }
