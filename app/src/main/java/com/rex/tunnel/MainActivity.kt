@@ -186,12 +186,13 @@ class MainActivity : Base() {
         root.addView(status)
 
         // play / stop
-        fab = label("▶", 24f, C.onAccent, true)
+        fab = label("▶", 27f, C.onAccent, true)
         fab.gravity = Gravity.CENTER
-        fab.background = box(C.accent, dp(30).toFloat())
-        fab.elevation = dp(6).toFloat()
+        fab.background = fabBg(C.deep, C.accent)
+        fab.elevation = dp(12).toFloat()
+        fab.setPadding(0, 0, 0, dp(1))
         fab.setOnClickListener { toggle() }
-        frame.addView(fab, FrameLayout.LayoutParams(dp(60), dp(60), Gravity.BOTTOM or Gravity.END).also { it.setMargins(0, 0, dp(18), dp(22)) })
+        frame.addView(fab, FrameLayout.LayoutParams(dp(66), dp(66), Gravity.BOTTOM or Gravity.END).also { it.setMargins(0, 0, dp(20), dp(24)) })
 
         drawerView = buildDrawer(frame)
         frame.safeArea()
@@ -484,10 +485,22 @@ class MainActivity : Base() {
         ad.notifyDataSetChanged()
     }
 
+    /** A round gradient background for the connect button, with a soft ring. */
+    private fun fabBg(a: Int, b: Int): android.graphics.drawable.GradientDrawable {
+        val g = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR, intArrayOf(a, b))
+        g.shape = android.graphics.drawable.GradientDrawable.OVAL
+        g.setStroke(dp(3), 0x33FFFFFF)
+        return g
+    }
+
     private fun drawState() {
         val on = Core.state == Core.ON
         fab.text = if (Core.state == Core.OFF) "▶" else "■"
-        fab.background = box(if (on) C.green else if (Core.state == Core.CONNECTING) C.amber else C.accent, dp(30).toFloat())
+        fab.background = when (Core.state) {
+            Core.ON -> fabBg(0xFF1BAE6B.toInt(), C.green)
+            Core.CONNECTING -> fabBg(0xFFCF8A1E.toInt(), C.amber)
+            else -> fabBg(C.deep, C.accent)
+        }
         if (Core.state == Core.OFF) status.text = "Not connected" + (Store.selected(this)?.node?.let { " · " + it.name } ?: "")
         else if (Core.state == Core.CONNECTING) status.text = "Connecting · " + Core.name
         ad.notifyDataSetChanged()

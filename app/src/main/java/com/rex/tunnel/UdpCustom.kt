@@ -25,7 +25,7 @@ class UdpCustom(private val c: Context, private val n: Node) : Helper {
         val ip = InetAddress.getByName(n.addr).hostAddress ?: throw Exception("Could not find " + n.addr)
         port = freePort()
         val up = Store.str(c, "udp_up", "50").toIntOrNull() ?: 50
-        val down = Store.str(c, "udp_down", "100").toIntOrNull() ?: 100
+        val down = Store.str(c, "udp_down", "10").toIntOrNull() ?: 10
         val cfg = JSONObject()
             .put("server", (if (ip.contains(':')) "[$ip]" else ip) + ":" + n.port)
             .put("protocol", "udp")
@@ -35,6 +35,7 @@ class UdpCustom(private val c: Context, private val n: Node) : Helper {
             .put("server_name", n.addr)
             .put("insecure", true)
             .put("up_mbps", up).put("down_mbps", down)
+            .put("disable_mtu_discovery", Store.flag(c, "udp_pmtu", false))
             .put("retry", 3).put("retry_interval", 2)
             .put("socks5", JSONObject().put("listen", "127.0.0.1:$port").put("timeout", 300))
         val f = File(c.filesDir, "hy1.json")

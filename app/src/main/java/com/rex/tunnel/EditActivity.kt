@@ -90,6 +90,9 @@ class EditActivity : Base() {
         g("ql")?.toIntOrNull()?.let { n.qlen = it }
         g("rps")?.toIntOrNull()?.let { n.rps = it }
         g("keep")?.toIntOrNull()?.let { n.keep = it }
+        g("udpline")?.takeIf { it.isNotEmpty() }?.let { line ->
+            Node.parseMany(line).firstOrNull { it.type == "udp" }?.let { m -> n.addr = m.addr; n.port = m.port; n.id = m.id }
+        }
     }
 
     private fun title(t: String) = pane.addView(label(t, 13f, C.text, true).also { it.setPadding(dp(4), dp(14), 0, dp(5)) })
@@ -110,7 +113,10 @@ class EditActivity : Base() {
         r.background = press(C.card, dp(12).toFloat(), C.line, 1)
         r.setPadding(dp(14), dp(13), dp(14), dp(13))
         r.addView(label(opts.firstOrNull { it.first == cur }?.second ?: cur, 15f, C.text), lp(0, WRAP, 1f))
-        r.addView(label("▾", 16f, C.accent))
+        val chev = label("⌄", 26f, C.onAccent, true)
+        chev.gravity = Gravity.CENTER
+        chev.background = box(C.accent, dp(9).toFloat())
+        r.addView(chev, lp(dp(30), dp(30)))
         r.setOnClickListener {
             read()
             val names = opts.map { it.second }.toTypedArray()
@@ -173,9 +179,10 @@ class EditActivity : Base() {
         }
         field("name", "Remarks", n.name, hint = "My server")
         if (n.type in Node.TUNNELS) { drawUdp(); return }   // DNS tunnels: no address / port, the domain is enough
+        if (n.type == "udp") { drawUdp(); return }   // UDP Custom: one paste line, no separate server/port
         field("addr", "Server address", n.addr, hint = "vpn.example.com")
         field("port", "Port", n.port.toString(), true)
-        if (n.type == "hy2" || n.type == "wg" || n.type == "udp") { drawUdp(); return }
+        if (n.type == "hy2" || n.type == "wg") { drawUdp(); return }
         when (n.type) {
             "vless" -> { field("id", "UUID", n.id); field("flow", "Flow (empty or xtls-rprx-vision)", n.flow); field("venc", "Encryption (none, or the VLESS Encryption key from your panel)", n.venc.ifEmpty { "none" }) }
             "socks", "http" -> { field("id", "Username:password (empty = no login)", n.id, hint = "user:password"); choice("Security", listOf("none" to "None", "tls" to "TLS"), n.sec) { n.sec = it }; if (n.sec == "tls") field("sni", "SNI (your server, empty = address)", n.sni) }
@@ -221,7 +228,9 @@ class EditActivity : Base() {
             field("obfs", "Obfuscation password (salamander, empty = off)", n.obfs)
             field("pcs", "Certificate pin SHA-256 (self-signed server)", n.pcs)
         } else if (n.type == "udp") {
-            field("id", "Username:password", n.id, hint = "user:password")
+            val line = if (n.addr.isNotEmpty()) n.addr + ":1-65535@" + n.id else ""
+            field("udpline", "UDP Custom line", line, hint = "host:1-65535@user:pass")
+            note("Paste the whole UDP Custom line from your ReXUI panel — server, ports and login all in one. Speed is in Settings → UDP Custom.")
         } else if (n.type in Node.TUNNELS) {
             field("ns", "Tunnel domain", n.ns, hint = "t.example.com")
             note(Node.TUNNELS[n.type] + " domain (the NS record of your server)")

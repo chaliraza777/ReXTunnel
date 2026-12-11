@@ -207,6 +207,11 @@ class SettingsActivity : Base() {
                 try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (x: Exception) { }
             }
         }
+        sec("UDP Custom")
+        txt("udp_up", "50", "Upload speed (Mbps)", true)
+        txt("udp_down", "10", "Download speed (Mbps)", true)
+        row("Download tip", "These are speed hints for the engine. HTTP Custom uses 10; set Download to your real speed (e.g. 100) for faster downloads.", null) { }
+        tog("udp_pmtu", false, "Disable Path MTU discovery", "Turn on only if UDP Custom stalls on some networks: uses safer packet sizes, more stable but can be slower.")
         sec("DNS")
         txt("dns1", "1.1.1.1", "DNS primary")
         txt("dns2", "1.0.0.1", "DNS secondary")
