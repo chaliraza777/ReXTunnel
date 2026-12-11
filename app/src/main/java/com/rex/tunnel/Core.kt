@@ -76,7 +76,7 @@ object Core {
         o.put("policy", JSONObject()
             .put("levels", JSONObject().put("8", JSONObject().put("handshake", 4).put("connIdle", 300).put("uplinkOnly", 1).put("downlinkOnly", 1)))
             .put("system", JSONObject().put("statsOutboundUplink", true).put("statsOutboundDownlink", true)))
-        val sniff = JSONObject().put("enabled", Store.flag(c, "sniff", true)).put("destOverride", JSONArray(listOf("http", "tls", "quic")))
+        val sniff = JSONObject().put("enabled", Store.flag(c, "sniff", true)).put("destOverride", JSONArray(listOf("http", "tls", "quic"))).put("routeOnly", true)
         val ins = JSONArray()
         if (tun) {
             ins.put(JSONObject().put("tag", "tun").put("protocol", "tun")
@@ -103,12 +103,18 @@ object Core {
             val st = pob.optJSONObject("streamSettings") ?: JSONObject().also { pob.put("streamSettings", it) }
             st.put("sockopt", (st.optJSONObject("sockopt") ?: JSONObject()).put("dialerProxy", "fwd-out"))
         }
+        if (localPort == 0 && n.type !in setOf("hy2", "wg")) {
+            val st = pob.optJSONObject("streamSettings") ?: JSONObject().also { pob.put("streamSettings", it) }
+            st.put("sockopt", (st.optJSONObject("sockopt") ?: JSONObject()).put("tcpKeepAliveIdle", 30).put("tcpKeepAliveInterval", 15))
+        }
         outs.put(pob)
         // parallel DNS tunnels: one outbound per local port, Xray spreads the connections over them
         more.forEachIndexed { i, mp -> outs.put(n.outbound(Store.flag(c, "mux", false), false, mp).put("tag", "proxy-" + (i + 2))) }
         if (plain) outs.put(JSONObject().put("tag", "fwd-out").put("protocol", "freedom")
             .put("settings", JSONObject().put("redirect", (if (n.addr.contains(':')) "[" + n.addr + "]" else n.addr) + ":" + n.port).put("domainStrategy", "UseIP")))
-        if (tcpOnly) outs.put(JSONObject().put("tag", "dns-out").put("protocol", "dns"))
+        if (tcpOnly || tun) outs.put(JSONObject().put("tag", "dns-out").put("protocol", "dns")
+            .put("settings", JSONObject().put("nonIPQuery", if (tcpOnly) "reject" else "skip"))
+            .also { d -> if (!tcpOnly) d.put("streamSettings", JSONObject().put("sockopt", JSONObject().put("dialerProxy", "proxy"))) })   // other lookups also go through the tunnel
         outs.put(JSONObject().put("tag", "direct").put("protocol", "freedom").put("settings", JSONObject().put("domainStrategy", "UseIP")))
         outs.put(JSONObject().put("tag", "block").put("protocol", "blackhole"))
         if (frag) outs.put(JSONObject().put("tag", "fragment").put("protocol", "freedom")
@@ -117,7 +123,7 @@ object Core {
         o.put("outbounds", outs)
         val ds = if (tcpOnly) dns(c).map { "tcp://$it" } else dns(c)   // SSH carries TCP only: DNS over TCP
         o.put("dns", JSONObject().put("servers", JSONArray(ds)).put("queryStrategy", if (Store.flag(c, "ipv6", false)) "UseIP" else "UseIPv4"))
-        if (tcpOnly) rules.put(JSONObject().put("type", "field").put("network", "udp").put("port", "53").put("outboundTag", "dns-out"))
+        if (tcpOnly || tun) rules.put(JSONObject().put("type", "field").put("network", "udp").put("port", "53").put("outboundTag", "dns-out"))
         if (Store.flag(c, "quic", false)) rules.put(JSONObject().put("type", "field").put("network", "udp").put("port", "443").put("outboundTag", "block"))
         if (Store.flag(c, "lan", true)) rules.put(JSONObject().put("type", "field").put("outboundTag", "direct")
             .put("ip", JSONArray(listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "fc00::/7", "fe80::/10"))))

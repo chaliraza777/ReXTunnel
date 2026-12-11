@@ -8,4 +8,5 @@
     android:resizeMode="none"
     android:widgetCategory="home_screen"
     android:previewImage="@drawable/ic_toggle_off"
+    android:previewLayout="@layout/widget"
     android:initialLayout="@layout/widget" />
