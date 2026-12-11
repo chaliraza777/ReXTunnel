@@ -1,5 +1,6 @@
 ReX Tunnel 1.0.10
 
+
 - 1.0.10: no more reconnect right after connecting (Android reported the same network again); OpenVPN TCP_NODELAY on (lower ping).
 - **OpenVPN (new):** import the .ovpn file from your panel (Add → Import from file, or "Open with ReX Tunnel") and tap ▶. Runs the real OpenVPN 2.6 engine; nothing to edit.
 - **Disconnect always stops everything:** DNS tunnel / UDP Custom engines are now killed for sure (no more data running in the background until the app is cleared). Disconnecting while it is still connecting also stops cleanly.
