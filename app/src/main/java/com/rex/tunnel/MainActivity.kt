@@ -454,7 +454,7 @@ class MainActivity : Base() {
             if (!isFinishing && info != null && info.newer) {
                 AlertDialog.Builder(this).setTitle("Update available")
                     .setMessage("ReX Tunnel v" + info.latest + " is available (you have v" + info.current + ").")
-                    .setPositiveButton("Download") { _, _ -> try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.url))) } catch (e: Exception) {} }
+                    .setPositiveButton("Download") { _, _ -> try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.url))) } catch (e: Exception) {} }
                     .setNegativeButton("Later", null).show()
             }
         }
