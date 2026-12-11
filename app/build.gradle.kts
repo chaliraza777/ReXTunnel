@@ -34,7 +34,9 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (System.getenv("RX_KS") != null) signingConfigs.getByName("rx") else signingConfigs.getByName("debug")
         }
     }
