@@ -36,10 +36,12 @@ object C {
 /** Every screen: the chosen theme. A screen opened before a theme change redraws itself when it comes back. */
 open class Base : androidx.appcompat.app.AppCompatActivity() {
     private var shown = false
+    /** A see-through screen over other apps (the Switch sheet). */
+    open val sheet = false
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         shown = Store.flag(this, "light", false)
         C.set(shown)
-        setTheme(if (shown) R.style.Theme_RT_Light else R.style.Theme_RT)
+        setTheme(if (sheet) (if (shown) R.style.Theme_RT_Sheet_Light else R.style.Theme_RT_Sheet) else if (shown) R.style.Theme_RT_Light else R.style.Theme_RT)
         super.onCreate(savedInstanceState)
     }
     override fun onResume() {

@@ -1,6 +1,8 @@
 ReX Tunnel 1.0.12
 
-- **Rules** (sidebar → Rules): 🚫 Block ads, 🧲 Block torrent (TCP only, games safe), 🇸🇦 Saudi / 🇵🇰 Pakistan sites direct, and your own lists of sites to block, send direct or always through the VPN.
+- **Switch** from the notification: a sheet opens over any app with your configs by group (with ping); tap one and it connects.
+- **New notification:** [Group] config name, Proxy and Direct speed, buttons Stop · Switch · Reconnect. Connecting shows its own icon.
+- **Rules** (sidebar → Rules): 🚫 Block ads, 🧲 Block torrent (on by default; TCP only, games safe), 🇸🇦 Saudi / 🇵🇰 Pakistan sites direct, and your own lists of sites to block, send direct or always through the VPN.
 - **Security:** the local SOCKS / HTTP proxy ports are now closed unless proxy tethering is on, so other apps can not find or misuse them. The ping test goes through Xray directly.
 - **Reconnect after sleep:** when the phone was locked for more than 2 minutes, the tunnel is checked as soon as the screen turns on and reconnected if it died.
 

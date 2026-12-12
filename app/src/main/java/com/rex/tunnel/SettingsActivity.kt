@@ -93,7 +93,7 @@ class SettingsActivity : Base() {
                 }
             }.start()
         }
-        row("🧲 Block torrent", "Torrent downloads (TCP) are blocked. Games are not affected", Store.flag(this, "r_bt", false)) { Store.setFlag(this, "r_bt", !Store.flag(this, "r_bt", false)); applied() }
+        row("🧲 Block torrent", "Torrent downloads (TCP) are blocked. Games are not affected", Store.flag(this, "r_bt", true)) { Store.setFlag(this, "r_bt", !Store.flag(this, "r_bt", true)); applied() }
         list("r_block", "✋ Block these sites", "e.g. tiktok.com, example.org")
         sec("Straight out (not through the VPN)")
         row("🇸🇦 Saudi sites direct", "All .sa sites and bank apps go out directly: faster, no VPN warnings", Store.flag(this, "r_sa", false)) { Store.setFlag(this, "r_sa", !Store.flag(this, "r_sa", false)); applied() }

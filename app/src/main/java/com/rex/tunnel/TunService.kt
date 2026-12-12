@@ -44,6 +44,7 @@ class TunService : VpnService() {
         const val START = "com.rex.tunnel.START"
         const val STOP = "com.rex.tunnel.STOP"
         const val RESTART = "com.rex.tunnel.RESTART"
+        const val SWITCH = "com.rex.tunnel.SWITCH"
         private const val CH = "vpn"
 
         fun start(c: Context) {
@@ -52,6 +53,12 @@ class TunService : VpnService() {
         }
 
         fun stop(c: Context) { try { c.startService(Intent(c, TunService::class.java).setAction(STOP)) } catch (e: Exception) { } }
+
+        /** Another config was selected while connected: move to it now. */
+        fun switchTo(c: Context) {
+            val i = Intent(c, TunService::class.java).setAction(SWITCH)
+            if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
+        }
 
         /** Settings that change the connection (Game mode): reconnect now if connected. */
         fun restart(c: Context) {
@@ -65,6 +72,12 @@ class TunService : VpnService() {
         when (intent?.action) {
             STOP -> { shutdown("Disconnected by user"); return START_NOT_STICKY }
             RESTART -> { foreground("Reconnecting…"); if (on) events.offer("restart") else begin(); return START_STICKY }
+            SWITCH -> {
+                if (on) shutdown("Switching config…")
+                foreground("Connecting…")
+                begin()
+                return START_STICKY
+            }
         }
         // already connecting / connected: a second tap does not start a second engine
         foreground(if (on && Core.state == Core.ON) "Connected · " + Core.name else "Connecting…")
@@ -181,7 +194,7 @@ class TunService : VpnService() {
             if (ips.isEmpty()) Core.log("Proxy tethering on: turn on the hotspot, then see Settings → Proxy tethering")
             else for (ip in ips) Core.log("Proxy tethering · HTTP " + ip + ":" + Store.str(this, "http", "10809") + " · SOCKS5 " + ip + ":" + Store.str(this, "socks", "10808"))
         }
-        foreground("Connected · " + n.name)
+        foreground("Connected")
         QuickTile.refresh(this)
         RexWidget.refresh(this)
     }
@@ -444,7 +457,7 @@ class TunService : VpnService() {
             while (alive(g)) {
                 Thread.sleep(1000)
                 if (!alive(g)) break
-                var r = 0L; var t = 0L
+                var r = 0L; var t = 0L; var dr = 0L; var dt = 0L
                 val o = ovpn
                 if (o != null) {
                     if (orx >= 0 && o.rx >= orx) { r = o.rx - orx; t = o.tx - otx }
@@ -453,13 +466,15 @@ class TunService : VpnService() {
                     orx = -1; otx = -1
                     try {
                         for (e in (core?.queryAllOutboundTrafficStats() ?: "").split(';')) {
-                            val f = e.split(','); if (f.size != 3 || !f[0].startsWith("proxy")) continue
+                            val f = e.split(','); if (f.size != 3) continue
                             val v = f[2].toLongOrNull() ?: 0
+                            if (f[0] == "direct") { if (f[1] == "downlink") dr += v else if (f[1] == "uplink") dt += v; continue }
+                            if (!f[0].startsWith("proxy")) continue
                             if (f[1] == "downlink") r += v else if (f[1] == "uplink") t += v
                         }
                     } catch (e: Throwable) { }
                 }
-                Core.rxSpeed = r; Core.txSpeed = t
+                Core.rxSpeed = r; Core.txSpeed = t; directRx = dr; directTx = dt
                 Core.sessRx += r; Core.sessTx += t
                 if (Core.state == Core.ON) notifySpeed()
                 if (++k % 30 == 0) saveUsage()
@@ -489,14 +504,26 @@ class TunService : VpnService() {
     }
 
     private var peak = 1L
+    @Volatile private var directRx = 0L
+    @Volatile private var directTx = 0L
+
+    /** "[Group] config name" (no group shown for the Default list). */
+    private fun title(): String {
+        val p = Store.selected(this)
+        val g = p?.group?.let { id -> if (id == "default") null else Store.groups(this).firstOrNull { it.id == id }?.name }
+        val n = Core.name.ifEmpty { "ReX Tunnel" }
+        return if (g.isNullOrEmpty()) n else "[$g] $n"
+    }
+
     private fun notifySpeed() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val dn = Core.rxSpeed; val up = Core.txSpeed
         val sp = maxOf(dn, up); if (sp > peak) peak = sp
-        val text = "↓ " + Store.size(dn) + "/s   ↑ " + Store.size(up) + "/s"
-        val sub = "Session " + Store.size(Core.sessRx + Core.sessTx) + "  (↓ " + Store.size(Core.sessRx) + " · ↑ " + Store.size(Core.sessTx) + ")"
-        val b = builder(Core.name.ifEmpty { "ReX Tunnel" }, text + if (Core.livePing > 0) "   · " + Core.livePing + " ms" else "")
-        b.setStyle(Notification.BigTextStyle().bigText(text + "\n" + sub)).setSubText(sub)
+        val px = "Proxy:  ↑ " + Store.size(up) + "/s   ↓ " + Store.size(dn) + "/s" + if (Core.livePing > 0) "   · " + Core.livePing + " ms" else ""
+        val dc = "Direct:  ↑ " + Store.size(directTx) + "/s   ↓ " + Store.size(directRx) + "/s"
+        val sub = "↑ " + Store.size(Core.sessTx) + "  ↓ " + Store.size(Core.sessRx)
+        val b = builder(title(), px)
+        b.setStyle(Notification.BigTextStyle().bigText(px + "\n" + dc)).setSubText(sub)
         if (Store.flag(this, "nspeed", true)) b.setProgress(100, ((sp * 100) / peak).toInt().coerceIn(0, 100), false)
         nm.notify(1, b.build())
     }
@@ -539,15 +566,20 @@ class TunService : VpnService() {
         if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel(CH, "VPN", NotificationManager.IMPORTANCE_LOW).also { it.setShowBadge(false) })
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, TunService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
+        val sw = PendingIntent.getActivity(this, 2, Intent(this, SwitchActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+        val re = PendingIntent.getService(this, 3, Intent(this, TunService::class.java).setAction(RESTART), PendingIntent.FLAG_IMMUTABLE)
+        val ok = Core.state == Core.ON
         val nb = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CH) else @Suppress("DEPRECATION") Notification.Builder(this)
-        nb.setSmallIcon(R.drawable.ic_stat).setContentTitle(title).setContentText(text).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
-            .setShowWhen(Core.state == Core.ON).setWhen(Core.since).setUsesChronometer(Core.state == Core.ON).setColor(0xFF8B7CF8.toInt())
-            .addAction(Notification.Action.Builder(null, "Disconnect", stop).build())
+        nb.setSmallIcon(if (ok) R.drawable.ic_stat else R.drawable.ic_stat_wait).setContentTitle(title).setContentText(text).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+            .setShowWhen(Core.state == Core.ON).setWhen(Core.since).setUsesChronometer(Core.state == Core.ON).setColor(if (ok) 0xFF1BAE6B.toInt() else 0xFFF0B44C.toInt())
+            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .addAction(Notification.Action.Builder(null, "Switch", sw).build())
+            .addAction(Notification.Action.Builder(null, "Reconnect", re).build())
         return nb
     }
 
     private fun foreground(text: String) {
-        val n = builder("ReX Tunnel", text).build()
+        val n = builder(if (Core.name.isEmpty()) "ReX Tunnel" else title(), text).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(1, n)
     }
 }

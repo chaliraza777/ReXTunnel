@@ -1,0 +1,8 @@
+<!-- Connecting: the same arch, three dots instead of the X -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateY="-3">
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="9" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M24,80 V52 A30,30 0 0,1 84,52 V80" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="9" android:strokeLineCap="round" android:pathData="M16,82 H92" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="11" android:strokeLineCap="round" android:pathData="M40,66 L40,66 M54,66 L54,66 M68,66 L68,66" />
+    </group>
+</vector>
