@@ -1,5 +1,6 @@
 ReX Tunnel 1.0.12
 
+
 - **Switch** from the notification: a sheet opens over any app with your configs by group (with ping); tap one and it connects.
 - **New notification:** [Group] config name, Proxy and Direct speed, buttons Stop · Switch · Reconnect. Connecting shows its own icon.
 - **Rules** (sidebar → Rules): 🚫 Block ads, 🧲 Block torrent (on by default; TCP only, games safe), 🇸🇦 Saudi / 🇵🇰 Pakistan sites direct, and your own lists of sites to block, send direct or always through the VPN.
