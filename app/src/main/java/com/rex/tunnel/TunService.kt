@@ -113,6 +113,7 @@ class TunService : VpnService() {
         }
         profId = p?.id ?: ""
         watchNetwork(g)
+        watchScreen(g)
         var tries = 0
         while (alive(g)) {
             try {
@@ -168,6 +169,7 @@ class TunService : VpnService() {
         c.startLoop(Core.config(this, n, true, port, helper?.ports?.drop(1) ?: listOf()), fd.fd)
         if (!c.isRunning) throw Exception("Xray did not start")
         if (!alive(g)) { try { c.stopLoop() } catch (e: Throwable) { }; throw Stopped() }
+        Core.running = c
         connected(n)
     }
 
@@ -301,6 +303,18 @@ class TunService : VpnService() {
                     reconnect(g, n, "Network changed, reconnecting…"); fails = 0; continue
                 }
                 "restart" -> { reconnect(g, n, "Reconnecting with the new settings…"); fails = 0; continue }
+                "wake" -> {
+                    if (!Core.auto(this) || Core.state != Core.ON) continue
+                    val h0 = helper; val o0 = ovpn
+                    val dead = when {
+                        o0 != null -> !o0.alive || !o0.connected
+                        h0 != null && !h0.alive -> true
+                        else -> Core.tunnelPing(this, 1) <= 0 && Core.tunnelPing(this, 1) <= 0
+                    }
+                    if (dead && alive(g)) { reconnect(g, n, "Phone woke up, connection was lost: reconnecting…"); fails = 0 }
+                    else if (o0 != null && o0.connected) o0.networkChange()
+                    continue
+                }
                 "engine" -> { if (Core.auto(this)) reconnect(g, n, "Connection lost, reconnecting…"); continue }
             }
             val h = helper; val o = ovpn
@@ -336,6 +350,34 @@ class TunService : VpnService() {
     }
 
     @Volatile private var hasNet = true
+
+    private var screenRx: android.content.BroadcastReceiver? = null
+
+    /** Screen off for more than 2 minutes, then on: the tunnel may have died while the phone slept. */
+    private fun watchScreen(g: Int) {
+        unwatchScreen()
+        var off = 0L
+        val r = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                if (!alive(g)) return
+                when (i.action) {
+                    Intent.ACTION_SCREEN_OFF -> off = System.currentTimeMillis()
+                    Intent.ACTION_SCREEN_ON -> { if (off > 0 && System.currentTimeMillis() - off > 120_000) events.offer("wake"); off = 0 }
+                }
+            }
+        }
+        try {
+            val f = android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF) }
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(r, f)
+            screenRx = r
+        } catch (e: Exception) { }
+    }
+
+    private fun unwatchScreen() {
+        val r = screenRx ?: return
+        screenRx = null
+        try { unregisterReceiver(r) } catch (e: Exception) { }
+    }
 
     /**
      * Wi-Fi ↔ mobile data. A change counts only when the phone's real network (not a VPN) gets a different
@@ -382,6 +424,7 @@ class TunService : VpnService() {
         synchronized(lock) { h = helper; helper = null; o = ovpn; ovpn = null }
         try { h?.stop() } catch (e: Throwable) { }
         try { o?.stop() } catch (e: Throwable) { }
+        Core.running = null
         try { core?.let { if (it.isRunning) it.stopLoop() } } catch (e: Throwable) { }
     }
 
@@ -473,7 +516,9 @@ class TunService : VpnService() {
             t = tun; tun = null; c = core; core = null; h = helper; helper = null; o = ovpn; ovpn = null
         }
         unwatchNetwork()
+        unwatchScreen()
         events.clear()
+        Core.running = null
         Core.rxSpeed = 0; Core.txSpeed = 0; Core.livePing = -1
         if (Core.state != Core.OFF) { Core.go(Core.OFF); if (why != null) Core.log(why) }
         try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (e: Throwable) { }

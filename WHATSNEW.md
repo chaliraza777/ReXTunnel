@@ -1,4 +1,8 @@
-ReX Tunnel 1.0.11
+ReX Tunnel 1.0.12
+
+- **Rules** (sidebar → Rules): 🚫 Block ads, 🧲 Block torrent (TCP only, games safe), 🇸🇦 Saudi / 🇵🇰 Pakistan sites direct, and your own lists of sites to block, send direct or always through the VPN.
+- **Security:** the local SOCKS / HTTP proxy ports are now closed unless proxy tethering is on, so other apps can not find or misuse them. The ping test goes through Xray directly.
+- **Reconnect after sleep:** when the phone was locked for more than 2 minutes, the tunnel is checked as soon as the screen turns on and reconnected if it died.
 
 - 1.0.11: DNS tunnels use UDP 53 again exactly like before (the automatic switch to DNS over HTTPS is removed). If you pick DoH / DoT yourself, it now uses a Chrome fingerprint and the phone's own certificates.
 

@@ -88,11 +88,13 @@ object Core {
             ins.put(JSONObject().put("tag", "tun").put("protocol", "tun")
                 .put("settings", JSONObject().put("name", "xray0").put("MTU", mtu(c)).put("userLevel", 8)).put("sniffing", sniff))
             val share = Store.flag(c, "share", false)
-            ins.put(JSONObject().put("tag", "socks").put("listen", if (share) "0.0.0.0" else "127.0.0.1")
+            // The local SOCKS / HTTP ports are opened only for proxy tethering. Otherwise any app on the phone could
+            // find them (VPN detection) or use them to get around the per-app choice.
+            if (share) ins.put(JSONObject().put("tag", "socks").put("listen", if (share) "0.0.0.0" else "127.0.0.1")
                 .put("port", Store.str(c, "socks", "10808").toIntOrNull() ?: 10808).put("protocol", "socks")
                 .put("settings", JSONObject().put("auth", "noauth").put("udp", true).put("userLevel", 8)).put("sniffing", sniff))
             // HTTP proxy too (phones and TVs on the hotspot often only have an HTTP proxy setting)
-            ins.put(JSONObject().put("tag", "http").put("listen", if (share) "0.0.0.0" else "127.0.0.1")
+            if (share) ins.put(JSONObject().put("tag", "http").put("listen", if (share) "0.0.0.0" else "127.0.0.1")
                 .put("port", Store.str(c, "http", "10809").toIntOrNull() ?: 10809).put("protocol", "http")
                 .put("settings", JSONObject().put("userLevel", 8)).put("sniffing", sniff))
         }
@@ -130,6 +132,7 @@ object Core {
         val ds = if (tcpOnly) dns(c).map { "tcp://$it" } else dns(c)   // SSH carries TCP only: DNS over TCP
         o.put("dns", JSONObject().put("servers", JSONArray(ds)).put("queryStrategy", if (Store.flag(c, "ipv6", false)) "UseIP" else "UseIPv4"))
         if (tcpOnly || tun) rules.put(JSONObject().put("type", "field").put("network", "udp").put("port", "53").put("outboundTag", "dns-out"))
+        userRules(c, rules)
         if (Store.flag(c, "quic", false) && !game(c)) rules.put(JSONObject().put("type", "field").put("network", "udp").put("port", "443").put("outboundTag", "block"))
         if (Store.flag(c, "lan", true)) rules.put(JSONObject().put("type", "field").put("outboundTag", "direct")
             .put("ip", JSONArray(listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "fc00::/7", "fe80::/10"))))
@@ -233,20 +236,69 @@ object Core {
     }
 
     /** Delay of a real request through the running VPN (local socks inbound), ms. */
-    fun tunnelPing(c: Context, tries: Int = 2): Int = try {
-        val px = java.net.Proxy(java.net.Proxy.Type.SOCKS, java.net.InetSocketAddress("127.0.0.1", Store.str(c, "socks", "10808").toIntOrNull() ?: 10808))
+    /** The running Xray (set by the VPN service): pings go through it directly, no local port needed. */
+    @Volatile var running: libv2ray.CoreController? = null
+
+    fun tunnelPing(c: Context, tries: Int = 1): Int {
+        val k = running ?: return -1
         var best = -1
-        for (k in 0 until tries) {
-            val t0 = System.nanoTime()
-            val h = java.net.URL(testUrl(c)).openConnection(px) as HttpURLConnection
-            h.connectTimeout = 8000; h.readTimeout = 8000
-            h.responseCode
-            h.disconnect()
-            val ms = ((System.nanoTime() - t0) / 1_000_000).toInt()
-            if (best < 0 || ms < best) best = ms
+        repeat(tries) {
+            try { val ms = k.measureDelay(testUrl(c)).toInt(); if (ms > 0 && (best < 0 || ms < best)) best = ms } catch (e: Throwable) { }
         }
-        best
-    } catch (e: Throwable) { -1 }
+        return best
+    }
+
+    // ---------------------------------------------------------------- rules (sidebar → Rules)
+
+    val geoFile get() = "geosite.dat"
+    fun hasGeo(c: Context) = java.io.File(c.filesDir, geoFile).length() > 100_000
+
+    /** Download the domain lists for Block Ads (v2fly domain-list-community, ~2 MB). Returns an error or null. */
+    fun downloadGeo(c: Context): String? = try {
+        val tmp = java.io.File(c.filesDir, "$geoFile.part")
+        val h = URL("https://github.com/v2fly/domain-list-community/releases/latest/download/dlc.dat").openConnection() as HttpURLConnection
+        h.connectTimeout = 15000; h.readTimeout = 30000; h.instanceFollowRedirects = true
+        h.setRequestProperty("User-Agent", "ReXTunnel")
+        if (h.responseCode != 200) throw Exception("HTTP " + h.responseCode)
+        h.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+        if (tmp.length() < 100_000) { tmp.delete(); throw Exception("download incomplete") }
+        tmp.renameTo(java.io.File(c.filesDir, geoFile))
+        null
+    } catch (e: Exception) { e.message ?: "download failed" }
+
+    /** "a.com, b.com 1.2.3.0/24 geosite:x" → domains and IPs for an Xray rule. */
+    private fun ruleList(t: String): Pair<List<String>, List<String>> {
+        val doms = mutableListOf<String>(); val ips = mutableListOf<String>()
+        for (w in t.split(Regex("[\\s,;]+")).map { it.trim().trim('.') }.filter { it.isNotEmpty() }) {
+            when {
+                Regex("^[0-9a-fA-F:.]+(/\\d+)?$").matches(w) && (w.contains(':') || w.count { it == '.' } == 3) -> ips.add(w)
+                w.startsWith("geosite:") -> { if (geoReady) doms.add(w) }
+                w.contains(':') -> doms.add(w)   // domain: full: regexp: keyword:
+                else -> doms.add("domain:" + w.lowercase())
+            }
+        }
+        return doms to ips
+    }
+    @Volatile private var geoReady = false
+
+    private fun userRules(c: Context, rules: JSONArray) {
+        geoReady = hasGeo(c)
+        fun add(t: String, out: String) {
+            val (d, i) = ruleList(t)
+            if (d.isNotEmpty()) rules.put(JSONObject().put("type", "field").put("domain", JSONArray(d)).put("outboundTag", out))
+            if (i.isNotEmpty()) rules.put(JSONObject().put("type", "field").put("ip", JSONArray(i)).put("outboundTag", out))
+        }
+        add(Store.str(c, "r_proxy", ""), "proxy")    // always through the VPN (wins over the rest)
+        add(Store.str(c, "r_block", ""), "block")
+        if (Store.flag(c, "r_ads", false) && geoReady) rules.put(JSONObject().put("type", "field").put("domain", JSONArray().put("geosite:category-ads-all")).put("outboundTag", "block"))
+        // torrent: TCP only. On UDP the sniffer can take game traffic for torrent (PUBG etc. would break)
+        if (Store.flag(c, "r_bt", false)) rules.put(JSONObject().put("type", "field").put("network", "tcp").put("protocol", JSONArray().put("bittorrent")).put("outboundTag", "block"))
+        add(Store.str(c, "r_direct", ""), "direct")
+        val local = mutableListOf<String>()
+        if (Store.flag(c, "r_sa", false)) local.add("regexp:\\.sa$")
+        if (Store.flag(c, "r_pk", false)) local.add("regexp:\\.pk$")
+        if (local.isNotEmpty()) rules.put(JSONObject().put("type", "field").put("domain", JSONArray(local)).put("outboundTag", "direct"))
+    }
 
     /** Download a subscription and read its links. A self-signed panel certificate is trusted on first use and pinned. */
     /** upload, download, total, expire from the last subscription fetch (null if the server did not send them). */

@@ -15,6 +15,7 @@ import androidx.appcompat.app.AppCompatActivity
 /** Settings: general, DNS, Xray options. Changes are used on the next connect. */
 class SettingsActivity : Base() {
     private lateinit var pane: LinearLayout
+    private val rulesPage by lazy { intent.getStringExtra("page") == "rules" }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,7 +28,7 @@ class SettingsActivity : Base() {
         back.gravity = Gravity.CENTER
         back.setOnClickListener { finish() }
         bar.addView(back, lp(dp(44), dp(44)))
-        bar.addView(label("Settings", 18f, C.text, true))
+        bar.addView(label(if (rulesPage) "Rules" else "Settings", 18f, C.text, true))
         root.addView(bar)
         pane = LinearLayout(this)
         pane.orientation = LinearLayout.VERTICAL
@@ -74,6 +75,57 @@ class SettingsActivity : Base() {
             .setPositiveButton("Save") { _, _ -> Store.setStr(this, k, e.text.toString().trim().ifEmpty { d }); draw() }
             .setNegativeButton("Cancel", null).show()
     }
+
+    /** Sidebar → Rules: what goes through the VPN, straight out, or nowhere. Used on the next connect (reconnects now if connected). */
+    private fun drawRules() {
+        pane.addView(label("Changes apply at once (a connected VPN reconnects in a second).", 12f, C.muted).also { it.setPadding(dp(18), dp(6), dp(18), 0) })
+        sec("Block")
+        val ads = Store.flag(this, "r_ads", false)
+        row("🚫 Block ads", if (!Core.hasGeo(this)) "Ad and tracker sites, on the phone. Downloads the ad list once (~2 MB)" else "Ad and tracker sites, on the phone", ads) {
+            if (ads) { Store.setFlag(this, "r_ads", false); applied(); return@row }
+            if (Core.hasGeo(this)) { Store.setFlag(this, "r_ads", true); applied(); return@row }
+            toast("Downloading the ad list…")
+            Thread {
+                val err = Core.downloadGeo(this)
+                runOnUiThread {
+                    if (isFinishing) return@runOnUiThread
+                    if (err != null) toast("Download failed: $err") else { Store.setFlag(this, "r_ads", true); applied() }
+                }
+            }.start()
+        }
+        row("🧲 Block torrent", "Torrent downloads (TCP) are blocked. Games are not affected", Store.flag(this, "r_bt", false)) { Store.setFlag(this, "r_bt", !Store.flag(this, "r_bt", false)); applied() }
+        list("r_block", "✋ Block these sites", "e.g. tiktok.com, example.org")
+        sec("Straight out (not through the VPN)")
+        row("🇸🇦 Saudi sites direct", "All .sa sites and bank apps go out directly: faster, no VPN warnings", Store.flag(this, "r_sa", false)) { Store.setFlag(this, "r_sa", !Store.flag(this, "r_sa", false)); applied() }
+        row("🇵🇰 Pakistan sites direct", "All .pk sites go out directly", Store.flag(this, "r_pk", false)) { Store.setFlag(this, "r_pk", !Store.flag(this, "r_pk", false)); applied() }
+        list("r_direct", "↗ Direct sites", "e.g. mybank.com, 192.168.50.0/24")
+        sec("Always through the VPN")
+        list("r_proxy", "🔒 VPN sites", "Wins over the rules above, e.g. a .sa site you want through the VPN")
+        if (Core.hasGeo(this)) {
+            sec("Lists")
+            row("Update the ad list", "Download the newest list", null) {
+                toast("Downloading…")
+                Thread { val err = Core.downloadGeo(this); runOnUiThread { if (!isFinishing) { toast(err?.let { "Download failed: $it" } ?: "Ad list updated"); applied() } } }.start()
+            }
+        }
+        pane.addView(label("Advanced: geosite:…, full:…, regexp:… and IP ranges work too.", 11f, C.muted).also { it.setPadding(dp(18), dp(14), dp(18), 0) })
+    }
+
+    /** A list of sites (comma or line separated), may be empty. */
+    private fun list(k: String, t: String, hint: String) {
+        val v = Store.str(this, k, "")
+        val n = v.split(Regex("[\\s,;]+")).count { it.isNotBlank() }
+        row(t, if (n == 0) hint else "$n: " + v.replace(Regex("\\s+"), " ").take(60), null) {
+            val e = input(hint, v, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE)
+            e.minLines = 3
+            AlertDialog.Builder(this).setTitle(t).setView(e)
+                .setPositiveButton("Save") { _, _ -> Store.setStr(this, k, e.text.toString().trim()); applied() }
+                .setNeutralButton("Clear") { _, _ -> Store.setStr(this, k, ""); applied() }
+                .setNegativeButton("Cancel", null).show()
+        }
+    }
+
+    private fun applied() { draw(); TunService.restart(this) }
 
     /** This phone's addresses on Wi-Fi / hotspot (what other devices type as the proxy). */
     private fun myIps(): List<String> = Core.hotspotIps()
@@ -159,6 +211,7 @@ class SettingsActivity : Base() {
 
     private fun draw() {
         pane.removeAllViews()
+        if (rulesPage) { drawRules(); return }
         sec("General")
         tog("boot", false, "Connect on start", "Connect the selected config when the phone starts")
         tog("nspeed", true, "Speed bar in notification", "Live ↓ ↑ speed, bar and session data")

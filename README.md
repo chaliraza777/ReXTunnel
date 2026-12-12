@@ -31,6 +31,8 @@ Everything runs straight to **your own server** — there are no payload, bug-ho
 - **Add any way** — paste a link, scan a QR, import a file, "Open with", or add a **subscription** (its own tab, pull to refresh). Tap a `rexssh`-free config to connect.
 - **Subscriptions** show data used / limit / days left; each config shows its own data usage.
 - **Auto reconnect** (on by default): retries every 3 s, reconnects in about a second when Wi-Fi ↔ mobile data changes, and by itself when the server stops answering. **Disconnect always stops every engine.**
+- **Rules**: block ads / torrent, Saudi / Pakistan sites direct, your own site lists (direct, block, always VPN).
+- **Private by default**: local proxy ports are closed unless proxy tethering is on.
 - **🎮 Game mode**: low-ping settings in one tap (Mux / Fragment off, UDP never blocked, MTU 1400, live ping).
 - **Rex Toggle widget** (looks like an app icon) to connect / stop from the home screen.
 - **Ping** every config, or turn on continuous ping (⚡) in the log. Live **speed + session data** in the notification.
