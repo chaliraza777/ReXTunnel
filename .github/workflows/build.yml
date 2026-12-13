@@ -5,7 +5,7 @@ name: Build APK
 on:
   push:
     branches: [main]
-    paths-ignore: ['README.md', 'docs/**']
+    paths-ignore: ['README.md', 'docs/**', 'LICENSE', 'NOTICE', 'SECURITY.md', '.github/dependabot.yml']
     tags: ['v*']
   workflow_dispatch:
 
@@ -134,7 +134,7 @@ jobs:
         env:
           SK: ${{ secrets.SIGNING_KEY }}
         run: |
-          if [ -z "$SK" ]; then echo "::warning::No SIGNING_KEY secret: debug-signed build"; exit 0; fi
+          if [ -z "$SK" ]; then echo "::error::SIGNING_KEY secret is missing: build stopped (never a debug-signed APK)"; exit 1; fi
           P="${SK%%|*}"
           echo "::add-mask::$P"
           echo "${SK#*|}" | base64 -d > "$RUNNER_TEMP/rx.jks"

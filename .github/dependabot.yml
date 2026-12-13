@@ -1,0 +1,7 @@
+# Weekly check for newer versions of the GitHub Actions used to build the app.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

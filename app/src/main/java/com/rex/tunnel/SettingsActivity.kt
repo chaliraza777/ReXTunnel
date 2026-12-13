@@ -293,7 +293,7 @@ class SettingsActivity : Base() {
         sec("Appearance")
         row("Theme", if (C.light) "Light" else "Dark", null) { Store.setFlag(this, "light", !C.light); recreate() }
         sec("About")
-        row("ReX Tunnel " + (try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "" }), "github.com/chaliraza777/ReXTunnel", null) {
+        row("ReX Tunnel " + (try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "" }), "© 2026 Ali (chaliraza777) · GPL-3.0 · github.com/chaliraza777/ReXTunnel", null) {
             try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/chaliraza777/ReXTunnel"))) } catch (e: Exception) { }
         }
         row("Check for updates", "Look for a newer version on GitHub", null) {

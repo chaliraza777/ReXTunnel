@@ -1,0 +1,24 @@
+ReX Tunnel
+Copyright (C) 2026 Ali (chaliraza777) <https://github.com/chaliraza777>
+
+ReX Tunnel is free software: you can redistribute it and/or modify it under the terms of the
+GNU General Public License version 3 (see LICENSE), with the additional terms below.
+
+ADDITIONAL TERMS (GNU GPL version 3, section 7, paragraph b)
+
+These terms apply to every version published with this NOTICE and to every work based on it.
+The following author attributions and legal notices must be preserved in every copy and
+every modified version:
+
+  1. The copyright notice "Copyright (C) 2026 Ali (chaliraza777)" in the source files,
+     in this NOTICE file and in the README, next to any notice you add for your changes.
+
+  2. Inside the app (Settings → About and the side menu → About), a visible line "Based on ReX Tunnel by Ali (chaliraza777)" with a link
+     to https://github.com/chaliraza777/ReXTunnel. You may add your own name next to it, but not
+     remove or hide it.
+
+  3. A modified version must not use the name "ReX Tunnel" or its logo as its own name, and must
+     say that it is based on ReX Tunnel with a link to the original repository.
+
+Forks and changes are welcome. These terms only ask for fair credit; everything else in
+the GNU GPL v3 stays as it is.

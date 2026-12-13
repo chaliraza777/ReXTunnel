@@ -401,7 +401,7 @@ class MainActivity : Base() {
         item("gear", "Settings") { startActivity(Intent(this, SettingsActivity::class.java)) }
         item("info", "About") {
             AlertDialog.Builder(this).setTitle("ReX Tunnel $v")
-                .setMessage("A simple VPN client for your own servers (ReXUI and any V2Ray panel).\nOpen source: github.com/chaliraza777/ReXTunnel")
+                .setMessage("A simple VPN client for your own servers (ReXUI and any V2Ray panel).\nOpen source (GPL-3.0): github.com/chaliraza777/ReXTunnel\n© 2026 Ali (chaliraza777)")
                 .setPositiveButton("OK", null).show()
         }
         val sv = android.widget.ScrollView(this)
