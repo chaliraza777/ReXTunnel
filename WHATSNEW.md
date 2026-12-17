@@ -8,6 +8,7 @@
 - **Notification**: new card with live speed line
 - **OpenVPN editable**: username / password for free .ovpn files from the internet (asked right after import), and the whole config can be edited
 - **Battery saving**: with the screen off the speed meter ticks every 5 s, live ping pauses, the server check runs every 60 s; WakeLock off by default
+- **Stronger original-app check**: the signing certificate is read from the APK file itself, and signature-bypass tools / hooked package manager are detected (locked configs never open in a modded copy)
 - **Logo**: the X now sits inside the tunnel, clear of the lines
 - Locked rext:// configs from older versions keep working
 - Only your own servers: no payload, bug-host or custom-SNI tricks; SSH only inside DNS tunnels (SlowDNS, VayDNS, Slipstream)

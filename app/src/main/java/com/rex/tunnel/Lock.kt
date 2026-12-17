@@ -128,7 +128,10 @@ object Lock {
                 @Suppress("DEPRECATION")
                 pm.getPackageInfo(c.packageName, android.content.pm.PackageManager.GET_SIGNATURES).signatures ?: return false
             }
-            certs.any { MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString("") { b -> "%02X".format(b) } == want }
+            val pmOk = certs.any { MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString("") { b -> "%02X".format(b) } == want }
+            // PackageManager can be spoofed by signature-killer tools: the APK file's own
+            // signing block must match too, and no hook may be present (see Integrity).
+            pmOk && Integrity.apkSignedBy(c, want) && Integrity.tampered(c) == null
         } catch (e: Throwable) { false }
     }
 
