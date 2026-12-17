@@ -37,6 +37,7 @@ class QuickTile : TileService() {
         if (Build.VERSION.SDK_INT >= 29) t.subtitle = when (Core.state) {
             Core.ON -> p?.name?.ifEmpty { "Connected" } ?: "Connected"
             Core.CONNECTING -> "Connecting…"
+            Core.BLOCKED -> "🛡 Blocked"
             else -> p?.name?.ifEmpty { "Off" } ?: "No config"
         }
         t.icon = Icon.createWithResource(this, R.drawable.ic_stat)
@@ -48,7 +49,7 @@ class QuickTile : TileService() {
         if (Core.state != Core.OFF) { TunService.stop(this); return }
         if (Store.selected(this) == null || VpnService.prepare(this) != null) {
             // first time (VPN permission) or no config: open the app
-            val i = Intent(this, MainActivity::class.java).setAction(MainActivity.CONNECT).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val i = Intent(this, MainActivity::class.java).setAction(MainActivity.CONNECT).putExtra("rx_token", Store.internalToken(this)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (Build.VERSION.SDK_INT >= 34) startActivityAndCollapse(android.app.PendingIntent.getActivity(this, 5, i, android.app.PendingIntent.FLAG_IMMUTABLE))
             else @Suppress("DEPRECATION") startActivityAndCollapse(i)
             return

@@ -27,18 +27,7 @@ class UdpCustom(private val c: Context, private val n: Node) : Helper {
         port = freePort()
         val up = Store.str(c, "udp_up", "50").toIntOrNull() ?: 50
         val down = Store.str(c, "udp_down", "10").toIntOrNull() ?: 10
-        val cfg = JSONObject()
-            .put("server", (if (ip.contains(':')) "[$ip]" else ip) + ":" + n.port)
-            .put("protocol", "udp")
-            .put("obfs", "2023@ePro.Dev.Team")
-            .put("auth_str", n.id)
-            .put("alpn", "h3")
-            .put("server_name", n.addr)
-            .put("insecure", true)
-            .put("up_mbps", up).put("down_mbps", down)
-            .put("disable_mtu_discovery", Store.flag(c, "udp_pmtu", false))
-            .put("retry", 3).put("retry_interval", 2)
-            .put("socks5", JSONObject().put("listen", "127.0.0.1:$port").put("timeout", 300))
+        val cfg = configJson(n, ip, port, up, down, Store.flag(c, "udp_pmtu", false))
         val f = File(c.filesDir, "hy1.json")
         f.writeText(cfg.toString())
         val pb = ProcessBuilder(bin.absolutePath, "-c", f.absolutePath, "client").redirectErrorStream(true)
@@ -51,33 +40,50 @@ class UdpCustom(private val c: Context, private val n: Node) : Helper {
         }.start()
         val t0 = System.currentTimeMillis()
         while (System.currentTimeMillis() - t0 < 12000) {
-            if (!p.isAlive) { stop(); throw Exception("UDP Custom stopped (wrong user, password or server?)") }
+            if (!p.isAlive) { stop(); throw Exception(if (authFailed) AuthFail.message("UDP Custom") else "UDP Custom stopped (wrong user, password or server?)") }
             if (dead) throw Exception("stopped")
             if (open(port) && connected) return
             Thread.sleep(200)
         }
         stop()
-        throw Exception("UDP Custom did not connect")
+        throw Exception(if (authFailed) AuthFail.message("UDP Custom") else "UDP Custom did not connect")
     }
 
     @Volatile private var connected = false
+    @Volatile private var authFailed = false
 
     /** Hysteria's log: keep the useful lines, mark when it is connected. */
     private fun line(l: String) {
         val s = l.replace(Regex("\\u001B\\[[0-9;]*m"), "").trim()
         if (s.isEmpty()) return
-        if (s.contains("Connected", true)) connected = true
+        if (s.contains("Connected", true) && !s.contains("Disconnected", true)) connected = true
         val msg = Regex("msg=\"?([^\"]+)\"?").find(s)?.groupValues?.get(1) ?: s
-        if (s.contains("Failed", true) || s.contains("error", true) || s.contains("Connected", true)) Core.log("UDP Custom: " + msg.take(160))
+        if (AuthFail.isAuth(s)) { authFailed = true; Core.log(AuthFail.message("UDP Custom")) }
+        else if (s.contains("Failed", true) || s.contains("error", true) || s.contains("Connected", true)) Core.log("UDP Custom: " + msg.take(160))
     }
 
     override fun stop() {
         dead = true
         val p = proc; proc = null
         Procs.stop(p)
+        try { File(c.filesDir, "hy1.json").delete() } catch (e: Exception) { }   // holds the login: do not leave it behind
     }
 
     companion object {
+        /** The Hysteria v1 client config. Speeds are clamped: 0 or negative makes the engine refuse to start. */
+        fun configJson(n: Node, ip: String, port: Int, up: Int, down: Int, pmtu: Boolean): JSONObject = JSONObject()
+            .put("server", (if (ip.contains(':')) "[$ip]" else ip) + ":" + n.port)
+            .put("protocol", "udp")
+            .put("obfs", "2023@ePro.Dev.Team")
+            .put("auth_str", n.id)
+            .put("alpn", "h3")
+            .put("server_name", n.addr)
+            .put("insecure", true)
+            .put("up_mbps", up.coerceIn(1, 10000)).put("down_mbps", down.coerceIn(1, 10000))
+            .put("disable_mtu_discovery", pmtu)
+            .put("retry", 3).put("retry_interval", 2)
+            .put("socks5", JSONObject().put("listen", "127.0.0.1:$port").put("timeout", 300))
+
         fun freePort(): Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
         fun open(p: Int): Boolean = try { Socket().use { it.connect(InetSocketAddress("127.0.0.1", p), 300) }; true } catch (e: Exception) { false }
     }

@@ -8,13 +8,20 @@ import android.graphics.RectF
 import android.view.View
 
 /** Simple line icons drawn in code (clear on every screen, same weight everywhere). */
-class Ico(ctx: Context, private val kind: String) : View(ctx) {
+class Ico(ctx: Context, kind: String) : View(ctx) {
+    var kind: String = kind
+        set(v) { if (field != v) { field = v; invalidate() } }
     var color = C.accent
+        set(v) { field = v; invalidate() }
+    /** Glyph size as a fraction of the view box (default half). The bottom
+     *  capsule sets this larger so HOME/LOGS read clearly at the edges. */
+    var glyphScale = 0.5f
+        set(v) { field = v; invalidate() }
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
     override fun onDraw(c: Canvas) {
         super.onDraw(c)
-        val s = minOf(width, height) * 0.5f
+        val s = minOf(width, height) * glyphScale
         val ox = (width - s) / 2f; val oy = (height - s) / 2f
         fun x(v: Float) = ox + v * s / 24f
         fun y(v: Float) = oy + v * s / 24f
@@ -126,6 +133,56 @@ class Ico(ctx: Context, private val kind: String) : View(ctx) {
             "tile" -> {
                 c.drawRoundRect(RectF(x(3f), y(6f), x(21f), y(18f)), s / 4f, s / 4f, p)
                 p.style = Paint.Style.FILL; c.drawCircle(x(15f), y(12f), s * 0.16f, p)
+            }
+            "home" -> {
+                val r = Path()
+                r.moveTo(x(3.5f), y(11f)); r.lineTo(x(12f), y(3.5f)); r.lineTo(x(20.5f), y(11f))
+                r.moveTo(x(5.5f), y(9.5f)); r.lineTo(x(5.5f), y(20.5f)); r.lineTo(x(18.5f), y(20.5f)); r.lineTo(x(18.5f), y(9.5f))
+                c.drawPath(r, p)
+                c.drawRoundRect(RectF(x(9.8f), y(14f), x(14.2f), y(20.5f)), s / 20f, s / 20f, p)
+            }
+            "logs" -> {
+                val r = Path()
+                r.moveTo(x(6f), y(3f)); r.lineTo(x(14.5f), y(3f)); r.lineTo(x(19f), y(7.5f)); r.lineTo(x(19f), y(21f)); r.lineTo(x(6f), y(21f)); r.close()
+                c.drawPath(r, p)
+                val f = Path(); f.moveTo(x(14.5f), y(3f)); f.lineTo(x(14.5f), y(7.5f)); f.lineTo(x(19f), y(7.5f)); c.drawPath(f, p)
+                for ((yy, x2) in listOf(12f to 15.5f, 15.5f to 15.5f, 19f to 12.5f)) c.drawLine(x(9f), y(yy), x(x2), y(yy), p)
+            }
+            "usage" -> {
+                // Clean pie chart: three-quarter pie + one separated slice.
+                // Main pie, centre (11,13) r=8: from top, counter-clockwise
+                // 270 degrees to the right-hand point, closed via the centre.
+                c.drawArc(RectF(x(3f), y(5f), x(19f), y(21f)), -90f, -270f, false, p)
+                c.drawLine(x(11f), y(13f), x(11f), y(5f), p)
+                c.drawLine(x(11f), y(13f), x(19f), y(13f), p)
+                // Separated slice, centre (14.5,9.5) r=7.5, top-right quarter.
+                c.drawArc(RectF(x(7f), y(2f), x(22f), y(17f)), -90f, 90f, false, p)
+                c.drawLine(x(14.5f), y(9.5f), x(14.5f), y(2f), p)
+                c.drawLine(x(14.5f), y(9.5f), x(22f), y(9.5f), p)
+            }
+            "power" -> {
+                c.drawArc(RectF(x(5f), y(6f), x(19f), y(20f)), -55f, 290f, false, p)
+                c.drawLine(x(12f), y(2.5f), x(12f), y(11f), p)
+            }
+            "plane" -> {
+                val r = Path()
+                r.moveTo(x(21f), y(3f)); r.lineTo(x(10.5f), y(13.5f))
+                r.moveTo(x(21f), y(3f)); r.lineTo(x(14f), y(21f)); r.lineTo(x(10.5f), y(13.5f)); r.lineTo(x(3f), y(10f)); r.close()
+                c.drawPath(r, p)
+            }
+            "speed" -> {
+                // own speedometer glyph: open dial, three ticks and a needle
+                c.drawArc(RectF(x(2.5f), y(4.5f), x(21.5f), y(23.5f)), 150f, 240f, false, p)
+                c.drawLine(x(12f), y(14f), x(17f), y(8.5f), p)
+                p.style = Paint.Style.FILL; c.drawCircle(x(12f), y(14f), s / 14f, p); p.style = Paint.Style.STROKE
+            }
+            "watch" -> {
+                // stopwatch: top button, round dial, one hand (ping this config)
+                c.drawLine(x(9.5f), y(2.5f), x(14.5f), y(2.5f), p)
+                c.drawLine(x(12f), y(2.5f), x(12f), y(5.5f), p)
+                c.drawCircle(x(12f), y(14f), s * 0.34f, p)
+                c.drawLine(x(12f), y(14f), x(12f), y(9.5f), p)
+                c.drawLine(x(12f), y(14f), x(15.5f), y(16f), p)
             }
             "apps" -> for ((a, b) in listOf(4f to 4f, 14f to 4f, 4f to 14f, 14f to 14f)) c.drawRoundRect(RectF(x(a), y(b), x(a + 6f), y(b + 6f)), s / 16f, s / 16f, p)
         }

@@ -11,11 +11,15 @@ interface Helper {
     val alive: Boolean
     fun start()
     fun stop()
+    /** Real UDP-support probe (udpgw round-trip) returning the INFO log line, or null
+     *  when this helper has no UDP path to probe (caller logs the static line). */
+    fun probeUdp(): String? = null
 
     companion object {
-        fun needs(n: Node) = n.type == "udp" || n.type in Node.TUNNELS
+        fun needs(n: Node) = n.type == "udp" || n.type in Node.TUNNELS || (n.type == "socks" && n.sec != "tls")
         fun of(c: android.content.Context, n: Node, quiet: Boolean = false): Helper? = when (n.type) {
             "udp" -> UdpCustom(c, n)
+            "socks" -> SocksHelper(c, n, quiet)
             "slip" -> DnsSsh(c, n, quiet = quiet)          // Slipstream uses all resolvers itself (multipath)
             "dnstt", "vay", "v2dns" -> if (n.par > 1 && !quiet) Multi(c, n) else DnsSsh(c, n, quiet = quiet)
             else -> null
@@ -33,17 +37,127 @@ class Multi(private val c: android.content.Context, private val n: Node) : Helpe
 
     override fun start() {
         val rs = n.resList
+        val errors = java.util.Collections.synchronizedList(mutableListOf<String>())
         val ts = (0 until n.par.coerceIn(1, 4)).map { i ->
             val h = DnsSsh(c, n, rs[i % rs.size], tag = " #" + (i + 1)).also { all.add(it) }
-            Thread { try { h.start() } catch (e: Exception) { Core.log("Tunnel #" + (i + 1) + ": " + (e.message ?: "failed")) } } to h
+            Thread { try { h.start() } catch (e: Exception) {
+                errors.add(e.message ?: "failed")
+                Core.log("Tunnel #" + (i + 1) + ": " + (e.message ?: "failed"))
+            } } to h
         }
         ts.forEach { it.first.start() }
         ts.forEach { it.first.join(70000) }
         list.clear(); list.addAll(ts.map { it.second }.filter { it.alive })
-        if (list.isEmpty()) { stop(); throw Exception("No tunnel started") }
+        if (list.isEmpty()) { stop()
+            throw Exception(errors.firstOrNull { AuthFail.isAuth(it) } ?: "No tunnel started") }
         if (list.size < ts.size) Core.log("Using " + list.size + " of " + ts.size + " tunnels")
         ts.map { it.second }.filter { !it.alive }.forEach { it.stop() }
     }
 
     override fun stop() { all.toList().forEach { try { it.stop() } catch (e: Exception) { } }; all.clear(); list.clear() }
+}
+
+/**
+ * Plain SOCKS5 config via a local helper (instead of Xray dialling the SOCKS server
+ * itself) so UDP can go through badvpn-udpgw on the server — NetMod's "UDPGW port,
+ * applies to protocol SOCKS and SSH". TCP CONNECTs are forwarded through the remote
+ * SOCKS5 server (with its login when set); UDP ASSOCIATE relays via udpgw at
+ * 127.0.0.1:<Settings UDPGW port> reached through that same SOCKS5 server.
+ * SOCKS-over-TLS configs keep the Xray path (no helper).
+ */
+class SocksHelper(private val c: android.content.Context, private val n: Node,
+                  private val quiet: Boolean = false) : Helper {
+    private var socks: SshSocks? = null
+    @Volatile private var running = false
+    override var port = 0
+        private set
+    override val alive: Boolean get() = running
+
+    /** One TCP stream to host:port through the remote SOCKS5 server. */
+    private fun openTcp(host: String, destPort: Int): TcpConn {
+        val s = java.net.Socket()
+        s.tcpNoDelay = true
+        s.soTimeout = 15000
+        s.connect(java.net.InetSocketAddress(n.addr, n.port), 15000)
+        val i = s.getInputStream(); val o = s.getOutputStream()
+        val user = n.id.substringBefore(':'); val pw = n.id.substringAfter(':', "")
+        if (user.isNotEmpty()) {
+            o.write(byteArrayOf(5, 2, 0, 2)); o.flush()
+            val v = i.read(); val m = i.read()
+            if (v != 5) throw Exception("SOCKS5 server did not answer")
+            if (m == 2) {
+                val u = user.toByteArray(Charsets.UTF_8); val p = pw.toByteArray(Charsets.UTF_8)
+                o.write(byteArrayOf(1, u.size.toByte()) + u + byteArrayOf(p.size.toByte()) + p); o.flush()
+                if (i.read() != 1 || i.read() != 0) throw Exception(AuthFail.message("SOCKS5"))
+            } else if (m != 0) throw Exception(AuthFail.message("SOCKS5"))
+        } else {
+            o.write(byteArrayOf(5, 1, 0)); o.flush()
+            if (i.read() != 5 || i.read() != 0) throw Exception("SOCKS5 server did not answer")
+        }
+        val ip = try { java.net.InetAddress.getByName(host) } catch (e: Exception) { null }
+        val req = ArrayList<Byte>()
+        req.add(5); req.add(1); req.add(0)
+        if (ip != null && (ip.address.size == 4 || ip.address.size == 16) &&
+            host.all { it.isDigit() || it == '.' || it == ':' || it.lowercaseChar() in 'a'..'f' }) {
+            req.add(if (ip.address.size == 4) 1 else 4)
+            ip.address.forEach { req.add(it) }
+        } else {
+            val h = host.toByteArray(Charsets.UTF_8)
+            req.add(3); req.add(h.size.toByte()); h.forEach { req.add(it) }
+        }
+        req.add((destPort shr 8).toByte()); req.add(destPort.toByte())
+        o.write(req.toByteArray()); o.flush()
+        val ver = i.read(); val rep = i.read(); i.read()
+        if (ver != 5 || rep != 0) throw Exception("SOCKS5 connect failed (reply $rep)")
+        when (i.read()) {
+            1 -> repeat(4) { i.read() }
+            3 -> { val len = i.read(); repeat(len) { i.read() } }
+            4 -> repeat(16) { i.read() }
+            else -> throw Exception("SOCKS5 bad reply")
+        }
+        i.read(); i.read()
+        return TcpConn(i, o) { try { s.close() } catch (e: Exception) {} }
+    }
+
+    private val relay: UdpRelay by lazy {
+        lateinit var r: UdpRelay
+        r = UdpRelay {
+            val conn = openTcp("127.0.0.1", Core.udpgwPort(c))
+            UdpGwClient(conn.inp, conn.out,
+                { conid, src, srcPort, payload -> r.onGwPacket(conid, src, srcPort, payload) },
+                { conn.close() }).also { it.start() }
+        }
+        r
+    }
+
+    override fun probeUdp(): String? {
+        val port = Core.udpgwPort(c)
+        val dns = Core.dns(c).firstOrNull() ?: "1.1.1.1"
+        return if (relay.probe(dns))
+            "INFO: server support UDP (UDPGW port $port), suitable for connections such as game, voice/video call, etc"
+        else
+            "INFO: UDP not supported: udpgw unreachable on port $port (server needs badvpn-udpgw on 127.0.0.1:$port, or change Settings → UDPGW port); TCP works, games/voice UDP will not pass"
+    }
+
+    override fun start() {
+        if (!quiet) Core.log("SOCKS5 · " + (if (n.locked) "•••" else n.addr + ":" + n.port))
+        // Wrong SOCKS login must show at connect time, not as a silent dead
+        // tunnel later: run the login handshake once now (auth only, the
+        // CONNECT target reply does not matter here).
+        if (n.id.substringBefore(':').isNotEmpty()) {
+            try { openTcp(n.addr, n.port).close() }
+            catch (e: Exception) { if (AuthFail.isAuth(e.message)) throw e }
+        }
+        val ss = SshSocks({ null }, openTcp = { h, p -> openTcp(h, p) }, relay = relay)
+        ss.start()
+        socks = ss
+        port = ss.port
+        running = true
+    }
+
+    override fun stop() {
+        running = false
+        try { socks?.stop() } catch (e: Exception) {}
+        socks = null
+    }
 }

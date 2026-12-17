@@ -158,8 +158,11 @@ jobs:
             echo "vn=$FILEV" >> "$GITHUB_OUTPUT"; echo "tag=v$FILEV" >> "$GITHUB_OUTPUT"
             echo "name=ReX Tunnel v$FILEV" >> "$GITHUB_OUTPUT"; echo "pre=false" >> "$GITHUB_OUTPUT"
           else
-            echo "vn=0.1.$RUN" >> "$GITHUB_OUTPUT"; echo "tag=v0.1.$RUN" >> "$GITHUB_OUTPUT"
-            echo "name=ReXTunnel v0.1.$RUN (test)" >> "$GITHUB_OUTPUT"; echo "pre=true" >> "$GITHUB_OUTPUT"
+            # test builds are named after the next version (1.1.0-beta.57), so the in-app
+            # "Test updates" sees them as newer than the last public release
+            B="${FILEV:-0.1.0}-beta.$RUN"
+            echo "vn=$B" >> "$GITHUB_OUTPUT"; echo "tag=v$B" >> "$GITHUB_OUTPUT"
+            echo "name=ReX Tunnel v$B (test)" >> "$GITHUB_OUTPUT"; echo "pre=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build
@@ -167,6 +170,9 @@ jobs:
           RX_VC: ${{ github.run_number }}
           RX_VN: ${{ steps.ver.outputs.vn }}
         run: gradle assembleRelease --no-daemon
+
+      - name: Unit tests
+        run: gradle testDebugUnitTest --no-daemon
 
       - name: Rename
         run: |

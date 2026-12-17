@@ -86,6 +86,9 @@ class Ovpn(
         Procs.stop(p, 2000)
         try { sock?.close() } catch (e: Exception) { }
         sock = null
+        // The config file can hold a private key: never leave it on disk after disconnect.
+        try { File(c.filesDir, "ovpn.conf").delete() } catch (e: Exception) { }
+        try { File(c.filesDir, "ovpn.sock").delete() } catch (e: Exception) { }
     }
 
     private fun send(t: String, fd: FileDescriptor? = null) = synchronized(out) {
@@ -172,7 +175,7 @@ class Ovpn(
                     "RECONNECTING" -> { connected = false; onState("RECONNECTING") }
                 }
             }
-            l.startsWith(">PASSWORD:Verification Failed") -> failed = "OpenVPN login failed"
+            l.startsWith(">PASSWORD:Verification Failed") -> failed = AuthFail.message("OpenVPN")
             l.startsWith(">PASSWORD:Need") -> failed = "This .ovpn file needs a username / password or a key passphrase (not supported)"
             l.startsWith(">FATAL:") -> failed = "OpenVPN: " + l.substringAfter(':').take(150)
         }
@@ -184,27 +187,89 @@ class Ovpn(
         if (l.isEmpty()) return
         val keep = listOf("ERROR", "error", "failed", "Failed", "refused", "timeout", "Timeout", "TLS Error", "AUTH_FAILED", "Initialization Sequence Completed",
             "Peer Connection Initiated", "Restart", "Connection reset", "Data Channel:", "Exiting", "Options error", "Cannot")
-        if (keep.any { l.contains(it) }) Core.log("OpenVPN: " + l.take(170))
+        if (l.contains("AUTH_FAILED")) Core.log(AuthFail.message("OpenVPN"))
+        else if (keep.any { l.contains(it) }) Core.log("OpenVPN: " + l.take(170))
         if (l.contains("Options error")) failed = "OpenVPN: " + l.substringAfter("Options error:").trim().take(150)
     }
 
     companion object {
-        /** Directives that run programs, open files or change who OpenVPN is: never from an imported file. */
-        private val BAD = setOf("up", "down", "script-security", "plugin", "management", "management-client", "management-hold",
-            "management-query-passwords", "management-external-key", "management-external-cert", "log", "log-append", "daemon", "cd", "chroot",
-            "user", "group", "writepid", "status", "tls-verify", "route-up", "route-pre-down", "ipchange", "learn-address", "auth-user-pass-verify",
-            "client-connect", "client-disconnect", "tls-export-cert", "dev-node", "iproute", "config", "syslog", "echo", "setenv-safe", "machine-readable-output")
+        /**
+         * Allowlist, not denylist: only directives a client profile legitimately needs survive.
+         * Anything that runs programs, reads/writes files, changes identity, or points at external
+         * credential files (ca/cert/key/auth-user-pass <file>/...) is dropped; inline <ca>/<cert>/<key>
+         * and <auth-user-pass> blocks are kept (the config file is deleted on disconnect, like the key in it).
+         * A bare auth-user-pass still prompts over management, which we refuse with a clear error.
+         * <connection> blocks are kept with their inner directives filtered by the same allowlist.
+         */
+        private val ALLOW = setOf(
+            "client", "tls-client", "pull", "dev", "dev-type", "proto", "remote", "remote-random", "resolv-retry",
+            "nobind", "bind", "local", "lport", "rport", "float", "multihome", "persist-key", "persist-tun",
+            "keepalive", "ping", "ping-restart", "ping-timer-rem", "explicit-exit-notify", "cipher", "data-ciphers",
+            "data-ciphers-fallback", "auth", "compress", "comp-lzo", "allow-compression", "tun-mtu", "link-mtu",
+            "mssfix", "fragment", "mtu-disc", "rcvbuf", "sndbuf", "txqueuelen", "route", "route-gateway",
+            "route-metric", "redirect-gateway", "redirect-private", "dhcp-option", "block-outside-dns", "topology",
+            "ifconfig", "ifconfig-ipv6", "route-ipv6", "tun-ipv6", "http-proxy", "http-proxy-option", "socks-proxy",
+            "remote-cert-tls", "verify-x509-name", "tls-version-min", "tls-version-max", "tls-cipher",
+            "tls-ciphersuites", "reneg-sec", "hand-window", "tran-window", "connect-retry", "connect-retry-max",
+            "connect-timeout", "server-poll-timeout", "auth-nocache", "auth-retry", "key-direction", "verb", "mute",
+            "fast-io", "mark", "allow-pull-fqdn", "ecdh-curve", "groups", "peer-fingerprint", "tls-cert-profile",
+            "compat-mode", "data-channel-offload", "inactive", "ping-exit", "single-session",
+            "push-peer-info", "socket-flags", "stale-routes-check", "route-delay",
+            "remote-cert-ku", "remote-cert-eku", "tls-groups", "route-nopull", "pull-filter", "block-ipv6",
+            "replay-window", "mute-replay-warnings", "tls-timeout", "ignore-unknown-option", "disable-dco",
+            "allow-recursive-routing", "register-dns", "http-proxy-retry", "http-proxy-timeout",
+        )
+        private val INLINE_OK = setOf("ca", "cert", "key", "tls-auth", "tls-crypt", "tls-crypt-v2", "extra-certs", "dh", "auth-user-pass")
 
         fun clean(t: String): String {
             val out = StringBuilder()
-            var inBlock = false
-            for (raw in t.replace("\r", "").lines()) {
+            var block: String? = null   // inline block tag being copied, "" = block being dropped, "connection" = filtered inside
+            var connDrop = false        // a nested block inside <connection> being dropped
+            fun directive(raw: String, l: String) {
+                if (l.isEmpty() || l.startsWith("#") || l.startsWith(";")) { out.append(raw).append('\n'); return }
+                val parts = l.split(Regex("\\s+"))
+                val k = parts.firstOrNull()?.trimStart('-')?.lowercase() ?: ""
+                when {
+                    // auth-user-pass with no file just prompts (management refuses: unsupported, clear error);
+                    // with a file argument it would read credentials from disk, so that form is dropped.
+                    k == "auth-user-pass" -> if (parts.size == 1) out.append(raw).append('\n')
+                    // http-proxy host port [authfile|auto|auto-nct] [method] / socks-proxy host port [authfile]:
+                    // the auth file must never be read; keep the proxy, drop the file (and anything after it).
+                    k == "http-proxy" -> out.append(
+                        if (parts.size > 3 && parts[3].lowercase() !in setOf("auto", "auto-nct")) parts.take(3).joinToString(" ") else raw.trim()).append('\n')
+                    k == "socks-proxy" -> out.append(if (parts.size > 3) parts.take(3).joinToString(" ") else raw.trim()).append('\n')
+                    // dev takes a device name, never a path.
+                    k == "dev" -> if (parts.getOrNull(1)?.lowercase()?.matches(Regex("(tun|tap)\\d*|null")) == true) out.append(raw).append('\n')
+                    k in ALLOW -> out.append(raw).append('\n')
+                    // everything else (up/down/plugin/management/ca <file>/providers/...) is dropped
+                }
+            }
+            for (raw in t.trimStart('\uFEFF').replace("\r", "").lines()) {
                 val l = raw.trim()
-                if (inBlock) { out.append(raw).append('\n'); if (l.startsWith("</")) inBlock = false; continue }
-                if (l.startsWith("<") && !l.startsWith("</")) { inBlock = true; out.append(raw).append('\n'); continue }
-                val k = l.split(Regex("\\s+")).firstOrNull()?.trimStart('-')?.lowercase() ?: ""
-                if (k in BAD) continue
-                out.append(raw).append('\n')
+                if (block == "connection") {
+                    when {
+                        l.startsWith("</connection", true) -> { out.append(raw).append('\n'); block = null }
+                        connDrop -> if (l.startsWith("</")) connDrop = false
+                        l.startsWith("<") && !l.startsWith("</") -> connDrop = true   // no nested inline blocks inside a connection
+                        else -> directive(raw, l)
+                    }
+                    continue
+                }
+                if (block != null) {
+                    if (block!!.isNotEmpty()) out.append(raw).append('\n')
+                    // a kept block ends only at its own closing tag; a dropped one at any closing tag
+                    if (l.startsWith("</") && (block!!.isEmpty() || l.substring(2).substringBefore('>').trim().lowercase() == block)) block = null
+                    continue
+                }
+                if (l.startsWith("<") && !l.startsWith("</") && l.contains('>')) {
+                    val tag = l.substring(1).substringBefore('>').trim().lowercase()
+                    if (tag.matches(Regex("[a-z0-9-]+"))) {
+                        block = when { tag == "connection" -> "connection"; tag in INLINE_OK -> tag; else -> "" }
+                        if (block!!.isNotEmpty()) out.append(raw).append('\n')
+                        continue
+                    }
+                }
+                directive(raw, l)
             }
             return out.toString()
         }

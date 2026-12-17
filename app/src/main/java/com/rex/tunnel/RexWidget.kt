@@ -21,14 +21,28 @@ class RexWidget : AppWidgetProvider() {
             for (id in ids) m.updateAppWidget(id, view(c))
         }
 
+        /** THE Rex Toggle action (widget click): connect/stop without opening the app.
+         *  The long-press shortcut reuses this exact function — no second toggle path. */
+        fun toggle(c: Context) {
+            if (Core.state != Core.OFF) { TunService.stop(c); refresh(c); return }
+            // first time (needs VPN permission) or no config selected -> open the app
+            if (Store.selected(c) == null || VpnService.prepare(c) != null) {
+                c.startActivity(Intent(c, MainActivity::class.java).setAction(MainActivity.CONNECT).putExtra("rx_token", Store.internalToken(c)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return
+            }
+            TunService.start(c)
+            Core.go(Core.CONNECTING)
+            refresh(c)
+        }
+
         private fun view(c: Context): RemoteViews {
             val v = RemoteViews(c.packageName, R.layout.widget)
-            val n = Store.selected(c)?.node
             val on = Core.state == Core.ON
             v.setImageViewResource(R.id.w_icon, if (on) R.drawable.ic_toggle_on else R.drawable.ic_toggle_off)
             v.setTextViewText(R.id.w_label, when (Core.state) {
                 Core.ON -> "Connected"
                 Core.CONNECTING -> "Connecting…"
+                Core.BLOCKED -> "🛡 Blocked"
                 else -> "Rex Toggle"
             })
             val pi = PendingIntent.getBroadcast(c, 7, Intent(c, RexWidget::class.java).setAction(TOGGLE),
@@ -44,15 +58,6 @@ class RexWidget : AppWidgetProvider() {
 
     override fun onReceive(c: Context, i: Intent) {
         super.onReceive(c, i)
-        if (i.action != TOGGLE) return
-        if (Core.state != Core.OFF) { TunService.stop(c); return }
-        // first time (needs VPN permission) or no config selected -> open the app
-        if (Store.selected(c) == null || VpnService.prepare(c) != null) {
-            c.startActivity(Intent(c, MainActivity::class.java).setAction(MainActivity.CONNECT).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            return
-        }
-        TunService.start(c)
-        Core.go(Core.CONNECTING)
-        refresh(c)
+        if (i.action == TOGGLE) toggle(c)
     }
 }

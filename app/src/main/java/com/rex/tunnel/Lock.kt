@@ -5,7 +5,6 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.provider.Settings
-import android.util.Base64
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
@@ -16,26 +15,51 @@ import javax.crypto.spec.SecretKeySpec
 
 /**
  * Locked configs (rext://): the real link is encrypted, server details are hidden in the app,
- * and the owner can add rules (device, expiry, root, sniffers, logs, Wi-Fi).
+ * and the owner can add rules (device, expiry, root, sniffers, logs, Wi-Fi). Every ReX Tunnel
+ * locked file keeps working: files from older versions (no format fields) open as before.
  * Note: this stops normal users from copying your server, not a determined reverse engineer.
  */
 object Lock {
+    const val FORMAT_V = 2
+    const val SCHEME = "rext://"
+    const val LEGACY_WHY = "This locked file is not a ReX Tunnel file. Ask the owner to export it from ReX Tunnel"
+    const val ORIGINAL_WHY = "This config only runs in the original ReX Tunnel app"
+
+    /** Any locked link, current or legacy (both are treated as sealed, never edited/shared). */
+    fun isLockedLink(link: String): Boolean {
+        val s = link.trimStart().lowercase()
+        return s.startsWith(SCHEME)
+    }
+
+    /** ReX Tunnel opens every rext:// file, old or new: nothing is legacy here. */
+    @Suppress("UNUSED_PARAMETER") fun isLegacyLink(link: String): Boolean = false
+
+    /** Pure format gate: ReX Tunnel files, including old ones written before the format fields existed. */
+    fun formatOk(o: JSONObject): Boolean = o.optString("app", "rextunnel").ifEmpty { "rextunnel" } == "rextunnel"
+
     private fun key(): SecretKeySpec = SecretKeySpec(MessageDigest.getInstance("SHA-256").digest(("rxlock|" + BuildConfig.LOCK_KEY).toByteArray()), "AES")
 
     fun seal(o: JSONObject): String {
+        o.put("app", "rextunnel").put("v", FORMAT_V)   // marks the file; older ReX Tunnel versions ignore it
         val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.ENCRYPT_MODE, key(), GCMParameterSpec(128, iv))
         val ct = c.doFinal(o.toString().toByteArray())
-        return "rext://" + Base64.encodeToString(iv + ct, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        return SCHEME + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(iv + ct)
     }
 
-    fun open(link: String): JSONObject? = try {
-        val b = Base64.decode(link.trim().removePrefix("rext://").substringBefore('#'), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-        val c = Cipher.getInstance("AES/GCM/NoPadding")
-        c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, b, 0, 12))
-        JSONObject(String(c.doFinal(b, 12, b.size - 12)))
-    } catch (e: Throwable) { null }
+    fun open(link: String): JSONObject? {
+        val s = link.trim()
+        if (!s.lowercase().startsWith(SCHEME)) return null
+        return try {
+            val b = java.util.Base64.getUrlDecoder().decode(s.substring(SCHEME.length).substringBefore('#'))
+            if (b.size <= 12 + 16) return null   // IV + GCM tag at the very least; anything shorter is tampered/truncated
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, b, 0, 12))
+            val o = JSONObject(String(c.doFinal(b, 12, b.size - 12)))
+            if (formatOk(o)) o else null   // wrong app / old format version inside: refuse
+        } catch (e: Throwable) { null }
+    }
 
     /** Short id of this phone (what a user sends to the config owner for "Lock to device"). */
     fun deviceId(c: Context): String {
@@ -73,10 +97,28 @@ object Lock {
         return nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
-    /** This APK is the original build (same signing certificate as the official release). Empty SIG (debug build) = not checked. */
+    /** Cached result of [original], armed at every entry point before any locked config is parsed. */
+    @Volatile var verified: Boolean? = null
+        private set
+
+    /** Check the signing certificate once and remember it. Locked configs are only
+     *  decrypted when this is true (see Node.parse), so a re-signed / modded APK
+     *  never even sees the server details inside a locked config. */
+    fun arm(c: Context): Boolean {
+        verified?.let { return it }
+        val v = original(c)
+        verified = v
+        return v
+    }
+
+    /** This APK is the original build: its signing certificate fingerprint matches the
+     *  one baked in at build time from the official signing key (RX_SIG in CI).
+     *  No expected fingerprint (unsigned/debug build) = NOT original: fail closed. */
     fun original(c: Context): Boolean {
-        val want = BuildConfig.SIG.uppercase()
-        if (want.isEmpty()) return true
+        // Accept a fingerprint pasted with colons/spaces; anything that is not a
+        // full SHA-256 hex digest (64 chars) is not original: fail closed.
+        val want = BuildConfig.SIG.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }
+        if (want.length != 64) return false
         return try {
             val pm = c.packageManager
             val certs: Array<out android.content.pm.Signature> = if (Build.VERSION.SDK_INT >= 28) {
@@ -112,14 +154,27 @@ object Lock {
         return null
     }
 
+    /** Expiry rule (pure): exp is epoch millis, 0/absent = never expires. */
+    fun expired(exp: Long, now: Long): Boolean = exp > 0 && now > exp
+
+    /** Device binding (pure): comma-separated ids, case/dash/space-insensitive
+     *  (owners paste the id with or without its dashes). Empty list = any device. */
+    fun hwMatches(hw: String, deviceId: String): Boolean {
+        fun norm(s: String) = s.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }
+        if (hw.isBlank()) return true
+        val mine = norm(deviceId)
+        val list = hw.split(",").map { norm(it) }.filter { it.isNotEmpty() }
+        return list.isNotEmpty() && mine in list   // a non-blank but unusable id list fails closed
+    }
+
     /** null = allowed, else why this locked config may not run here. */
     fun check(c: Context, o: JSONObject): String? {
-        if (!original(c)) return "This config only runs in the original ReX Tunnel app"
+        if (!formatOk(o)) return LEGACY_WHY
+        if (!original(c)) return ORIGINAL_WHY
         if (o.optBoolean("vm")) virtual(c)?.let { return "This config does not run in $it" }
         val exp = o.optLong("exp", 0)
-        if (exp > 0 && System.currentTimeMillis() > exp) return "This config expired on " + java.text.DateFormat.getDateInstance().format(java.util.Date(exp))
-        val hw = o.optString("hw").trim()
-        if (hw.isNotEmpty() && hw.split(",").map { it.trim().uppercase() }.none { it == deviceId(c) }) return "This config is locked to another device"
+        if (expired(exp, System.currentTimeMillis())) return "This config expired on " + java.text.DateFormat.getDateInstance().format(java.util.Date(exp))
+        if (!hwMatches(o.optString("hw"), deviceId(c))) return "This config is locked to another device"
         if (o.optBoolean("root") && rooted(c)) return "This config does not run on rooted phones"
         if (o.optBoolean("snf")) sniffer(c)?.let { return "Remove $it to use this config" }
         if (o.optBoolean("wifi") && onWifi(c)) return "This config works on mobile data only"

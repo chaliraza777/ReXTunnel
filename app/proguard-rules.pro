@@ -19,8 +19,11 @@
 -dontwarn org.ietf.**
 -dontwarn com.sun.**
 
-# --- BuildConfig (read by Lock.kt for the signature / lock key) ---
--keep class com.rex.tunnel.BuildConfig { *; }
+# --- BuildConfig fields read by Lock.kt (signature fingerprint / lock key) ---
+-keep class com.rex.tunnel.BuildConfig {
+    public static final java.lang.String LOCK_KEY;
+    public static final java.lang.String SIG;
+}
 
 # --- Kotlin / AndroidX keep their own consumer rules; silence stray warnings ---
 -dontwarn kotlin.**
@@ -28,6 +31,11 @@
 
 # Keep annotations and signatures (reflection, generics)
 -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+
+# Stronger obfuscation (release mapping file is never published with the APK):
+-allowaccessmodification
+-renamesourcefileattribute SourceFile
+-keepattributes !SourceFile,!LineNumberTable
 
 # Framework classes reached via Class.forName (android.os.SystemProperties) are
 # system classes and don't need keep rules.

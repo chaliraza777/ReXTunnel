@@ -1,15 +1,10 @@
 package com.rex.tunnel
 
 import android.content.Context
-import com.jcraft.jsch.ChannelDirectTCPIP
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.Session
 import java.io.File
-import java.io.InputStream
-import java.io.OutputStream
 import java.net.InetAddress
-import java.net.ServerSocket
-import java.net.Socket
 
 /**
  * SSH over a DNS tunnel: the tunnel client (dnstt, VayDNS or Slipstream, run as a small program) gives a local TCP port
@@ -20,7 +15,7 @@ class DnsSsh(private val c: Context, private val n: Node, private val resOne: St
     private val ssh = n.type != "v2dns"   // V2Ray + DNS: Xray talks VLESS straight into the tunnel
     private var proc: Process? = null
     private var session: Session? = null
-    private var server: ServerSocket? = null
+    private var socks: SshSocks? = null
     @Volatile private var running = false
     @Volatile private var dead = false   // stop() was called: a start still in progress must not leave anything running
     override var port = 0
@@ -30,16 +25,24 @@ class DnsSsh(private val c: Context, private val n: Node, private val resOne: St
     /** How the queries reach the resolver: -udp host:53, -dot host:853 or -doh https://… */
     private var mode = n.dnsMode
     private fun transport(res: String, raw: String): List<String> = when (mode) {
-        "dot" -> listOf("-dot", if (res.substringAfterLast(':', "") == "53") res.substringBeforeLast(':') + ":853" else res)
-        "doh" -> listOf("-doh", if (raw.startsWith("https://")) raw else "https://" + res.substringBeforeLast(':') + "/dns-query")
+        // DoT/DoH keep the resolver HOSTNAME (not the resolved IP) so SNI/certificate
+        // verification sees the name the certificate was issued for.
+        "dot" -> listOf("-dot", hostPort(raw.removePrefix("https://").substringBefore('/'), 853))
+        "doh" -> listOf("-doh", if (raw.startsWith("https://")) raw else "https://" + raw.substringBeforeLast(':').trim('[', ']') + "/dns-query")
         else -> listOf("-udp", res)
+    }
+
+    /** host[:port] with [def] filled in when missing or the plain-DNS port 53. */
+    private fun hostPort(h: String, def: Int): String {
+        val p = h.substringAfterLast(':', "").toIntOrNull()
+        return if (p == null || p == 53) h.substringBeforeLast(':').ifEmpty { h } + ":" + def else h
     }
 
     /** host[:port] or https://host/… → ip:port (looked up once, so the engine does not need DNS itself). */
     private fun resolve(r: String): String {
         val r0 = if (r.startsWith("https://")) r.removePrefix("https://").substringBefore('/') else r
         val rh = (if (r0.contains(':') && !r0.startsWith("[") && r0.count { it == ':' } == 1) r0.substringBeforeLast(':') else r0.substringBeforeLast("]:", r0)).trim('[', ']')
-        val rp = (if (r0.contains("]:") || (r0.count { it == ':' } == 1)) r0.substringAfterLast(':', "") else "").toIntOrNull() ?: if (n.dnsMode == "dot") 853 else if (n.dnsMode == "doh") 443 else 53
+        val rp = (if (r0.contains("]:") || (r0.count { it == ':' } == 1)) r0.substringAfterLast(':', "") else "").toIntOrNull() ?: if (n.type == "slip") 53 else if (n.dnsMode == "dot") 853 else if (n.dnsMode == "doh") 443 else 53   // slipstream resolver is plain UDP DNS
         val rip = InetAddress.getByName(rh).hostAddress ?: rh
         return (if (rip.contains(':')) "[$rip]" else rip) + ":" + rp
     }
@@ -98,9 +101,13 @@ class DnsSsh(private val c: Context, private val n: Node, private val resOne: St
     private fun startSsh(local: Int) {
         if (dead) throw Exception("stopped")
         val user = n.id.substringBefore(':'); val pw = n.id.substringAfter(':', "")
-        val ses = JSch().getSession(user, "127.0.0.1", local)
+        if (user.isEmpty() || pw.isEmpty()) { stop(); throw Exception("SSH username:password is missing") }
+        val jsch = JSch()
+        jsch.hostKeyRepository = PinningHostKeyRepository(c, n.ns + ":" + user, n.hostKey, quiet)
+        val ses = jsch.getSession(user, "127.0.0.1", local)
         ses.setPassword(pw)
-        ses.setConfig("StrictHostKeyChecking", "no")
+        ses.userInfo = PasswordUserInfo(pw)
+        ses.setConfig("StrictHostKeyChecking", "yes")
         ses.setConfig("PreferredAuthentications", "password,keyboard-interactive")
         ses.setConfig("compression.s2c", "none")
         ses.setConfig("compression.c2s", "none")
@@ -109,98 +116,25 @@ class DnsSsh(private val c: Context, private val n: Node, private val resOne: St
         ses.setConfig("cipher.s2c", ciph); ses.setConfig("cipher.c2s", ciph)
         ses.setServerAliveInterval(20000)
         ses.setServerAliveCountMax(4)
-        try { ses.connect(45000) } catch (e: Exception) { stop(); throw Exception("SSH login over " + nm + ": " + (e.message ?: "failed")) }
-        session = ses
+        session = ses   // before connect, so stop() can interrupt a login still in progress
+        try { ses.connect(45000) } catch (e: Exception) { session = null; stop()
+            throw Exception(AuthFail.clearOrNull("SSH over " + nm, e.message) ?: ("SSH login over " + nm + ": " + (e.message ?: "failed"))) }
         if (dead) { ses.disconnect(); throw Exception("stopped") }
         say("SSH login OK$tag · $user (" + nm + ")")
-        val ss = ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"))
-        server = ss
-        port = ss.localPort
+        val ss = SshSocks({ session })
+        ss.start()
+        socks = ss
+        port = ss.port
         running = true
-        Thread { accept(ss) }.start()
     }
 
     override fun stop() {
         dead = true
         running = false
-        try { server?.close() } catch (e: Exception) { }
+        try { socks?.stop() } catch (e: Exception) { }
         try { session?.disconnect() } catch (e: Exception) { }
         val p = proc; proc = null
         Procs.stop(p)
     }
 
-    private fun accept(ss: ServerSocket) {
-        while (running) {
-            val s = try { ss.accept() } catch (e: Exception) { break }
-            Thread { client(s) }.start()
-        }
-    }
-
-    /** SOCKS5, no auth, CONNECT only: each connection is one SSH direct-tcpip channel. */
-    private fun client(s: Socket) {
-        try {
-            s.tcpNoDelay = true
-            val i = s.getInputStream(); val o = s.getOutputStream()
-            if (i.read() != 5) { s.close(); return }
-            val nm = i.read(); repeat(nm) { i.read() }
-            o.write(byteArrayOf(5, 0)); o.flush()
-            if (i.read() != 5) { s.close(); return }
-            val cmd = i.read(); i.read()
-            val host = when (i.read()) {
-                1 -> ByteArray(4).also { readFull(i, it) }.joinToString(".") { (it.toInt() and 255).toString() }
-                3 -> String(ByteArray(i.read()).also { readFull(i, it) })
-                4 -> InetAddress.getByAddress(ByteArray(16).also { readFull(i, it) }).hostAddress ?: ""
-                else -> { s.close(); return }
-            }
-            val port = (i.read() shl 8) or i.read()
-            if (cmd != 1) { o.write(byteArrayOf(5, 7, 0, 1, 0, 0, 0, 0, 0, 0)); o.flush(); s.close(); return }
-            val ses = session ?: run { s.close(); return }
-            val ch = ses.openChannel("direct-tcpip") as ChannelDirectTCPIP
-            bigWindow(ch)
-            ch.setHost(host)
-            ch.setPort(port)
-            val ci = ch.inputStream
-            val co = ch.outputStream
-            ch.connect(20000)
-            o.write(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0)); o.flush()
-            val t = Thread { pump(ci, o); try { s.shutdownOutput() } catch (e: Exception) { } }
-            t.start()
-            pump(i, co)
-            try { co.close() } catch (e: Exception) { }
-            t.join(30000)
-            ch.disconnect()
-        } catch (e: Exception) {
-        } finally { try { s.close() } catch (e: Exception) { } }
-    }
-
-    /**
-     * JSch opens each forwarded connection with only a 128 KB window: over a DNS tunnel (300-500 ms round trip)
-     * that caps one download at a few hundred KB/s. A 4 MB window and 32 KB packets let it go as fast as the tunnel.
-     */
-    private fun bigWindow(ch: com.jcraft.jsch.Channel) {
-        try {
-            val k = com.jcraft.jsch.Channel::class.java
-            fun call(m: String, v: Int) = k.getDeclaredMethod(m, Int::class.javaPrimitiveType).also { it.isAccessible = true }.invoke(ch, v)
-            call("setLocalWindowSizeMax", 4 shl 20)
-            call("setLocalWindowSize", 4 shl 20)
-            call("setLocalPacketSize", 0x8000)
-        } catch (e: Throwable) { }
-    }
-
-    private fun pump(a: InputStream, b: OutputStream) {
-        val buf = ByteArray(65536)
-        try {
-            while (true) {
-                val k = a.read(buf)
-                if (k < 0) break
-                b.write(buf, 0, k)
-                b.flush()
-            }
-        } catch (e: Exception) { }
-    }
-
-    private fun readFull(i: InputStream, b: ByteArray) {
-        var o = 0
-        while (o < b.size) { val k = i.read(b, o, b.size - o); if (k < 0) throw Exception("eof"); o += k }
-    }
 }

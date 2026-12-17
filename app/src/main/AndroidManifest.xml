@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
 
     <application
@@ -41,6 +42,11 @@
                 <data android:scheme="hy2" />
                 <data android:scheme="wireguard" />
                 <data android:scheme="rexdns" />
+                <data android:scheme="ovpn" />
+                <data android:scheme="ss" />
+                <data android:scheme="socks" />
+                <data android:scheme="socks5" />
+                <data android:scheme="wg" />
                 <data android:scheme="slipnet" />
                 <data android:scheme="udpcustom" />
             </intent-filter>
@@ -66,6 +72,13 @@
         </activity>
         <activity android:name=".EditActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".SettingsActivity" android:exported="false" />
+        <activity android:name=".UsageActivity" android:exported="false" />
+        <activity android:name=".SpeedActivity" android:exported="false" />
+        <!-- Rex Toggle shortcut trampoline: no UI, forwards to the widget toggle action -->
+        <activity android:name=".ToggleActivity" android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:excludeFromRecents="true" android:noHistory="true"
+            android:taskAffinity="com.rex.tunnel.toggle" android:launchMode="singleInstance" />
         <activity android:name=".SwitchActivity" android:exported="false" android:theme="@style/Theme.RT.Sheet"
             android:taskAffinity="com.rex.tunnel.switch" android:excludeFromRecents="true" android:launchMode="singleTask" />
         <activity android:name=".Scan" android:exported="false" android:screenOrientation="portrait"
@@ -92,16 +105,19 @@
             </intent-filter>
             <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
         </service>
-        <receiver android:name=".RexWidget" android:exported="true" android:label="Rex Toggle">
+        <!-- exported=false: only this app (its PendingIntent) and the system widget host can reach it;
+             other apps cannot toggle the VPN through the widget. -->
+        <receiver android:name=".RexWidget" android:exported="false" android:label="Rex Toggle">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.rex.tunnel.WIDGET_TOGGLE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info" />
         </receiver>
+        <receiver android:name=".ShortcutPinReceiver" android:exported="true" />
         <receiver android:name=".Boot" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
     </application>
