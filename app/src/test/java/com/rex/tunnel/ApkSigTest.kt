@@ -36,7 +36,7 @@ class ApkSigTest {
         val cd = ByteArray(46) { 9 }
         val cdOff = zipEntries.size + sigBlock.size
         val eocd = le32(0x06054b50) + ByteArray(8) + le32(cd.size) + le32(cdOff) + ByteArray(2)
-        val f = File.createTempFile("rx", ".apk"); f.deleteOnExit()
+        val f = File.createTempFile("rxapk", ".apk"); f.deleteOnExit()
         f.writeBytes(zipEntries + sigBlock + cd + eocd)
         return f
     }
@@ -57,7 +57,7 @@ class ApkSigTest {
     }
 
     @Test fun noOrBrokenBlockIsEmpty() {
-        val f = File.createTempFile("rx", ".apk"); f.deleteOnExit(); f.writeBytes(ByteArray(300))
+        val f = File.createTempFile("rxapk", ".apk"); f.deleteOnExit(); f.writeBytes(ByteArray(300))
         assertTrue(ApkSig.certDigests(f).isEmpty())                       // v1-only / not an APK
         val good = block(0x7109871a, "c".toByteArray())
         val bad = good.copyOf(); bad[20] = 0x7f                             // corrupted length
