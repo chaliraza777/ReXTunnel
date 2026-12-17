@@ -1,14 +1,15 @@
-# ReX Tunnel v1.1.0 (test build) — new design ✨
+# ReX Tunnel v1.1.0 — new design ✨
 
 - **New look**: glass design with the bottom capsule (HOME · power · status · 🎮 · LOGS), protocol chip, live speed and TOTAL, country flags
 - **Subscription pages**: swipe between your subscriptions; refresh keeps your chosen config, its usage and ping
 - **Speed test**: fast.com inside the app, measured through the VPN
+- **Ping** works on more servers (falls back to the tunnel itself)
 - **Reconnect**: Settings → Reconnect tries (10 / Unlimited) and Wait between tries (3 / 5 / 10 s)
 - **Usage card** (day / week / month), IP leak test, Rex Toggle shortcut on long press
 - **Notification**: new card with live speed line
 - **Hold a config**: Move up / Move down / Move to top, and Rex Toggle (connect or stop exactly this config), with a lift animation
 - **HOME** goes to the tab of the running config
-- **All configs in one tab** (Settings): every config, subscriptions too, with a small 📂 subscription name
+- **All configs in Default** (Settings): the Default tab also shows every subscription's configs, with a small 📂 subscription name
 - **Import** just adds the config and says so (no editor popping up)
 - **Block ads on by default** (the ad list downloads once in the background)
 - **App filter** in the side menu
