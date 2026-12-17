@@ -598,8 +598,14 @@ class MainActivity : Base() {
         pw.showAsDropDown(anchor, -dp(206), -dp(4))
     }
 
+    /** Settings → "All configs in Default". */
+    private fun allInDefault() = Store.flag(this, "all_tab", false)
+
     private fun sortByPing() {
         val all = Store.profiles(this)
+        if (Store.tab == "default" && allInDefault()) {   // Default shows everything: sort everything
+            Store.saveProfiles(this, all.sortedBy { if (it.ping > 0) it.ping else Int.MAX_VALUE }); reload(); return
+        }
         val mine = all.filter { it.group == Store.tab }.sortedBy { if (it.ping > 0) it.ping else Int.MAX_VALUE }
         Store.saveProfiles(this, all.filter { it.group != Store.tab } + mine)
         reload()
@@ -933,7 +939,7 @@ class MainActivity : Base() {
     private fun homeTap() {
         if (logsVisible) showLogs(false)
         // Ali: HOME goes to the tab of the config that is running (or chosen), not always Default
-        val g = selectedProfile?.group
+        val g = selectedProfile?.group.takeIf { !allInDefault() }   // Default lists everything: stay there
         selectTab(if (g != null && pageGroups.any { it.id == g }) g else "default", true)
         drawSegments()
     }
@@ -993,8 +999,9 @@ class MainActivity : Base() {
         lastListState = ""   // selection may have been renamed/edited elsewhere: let drawState redraw once
         val realGroups = Store.groups(this)
         groupNames = realGroups.associate { it.id to it.name }
-        // Settings → "All configs in one tab": a first "All" page with every config
-        val groups = if (Store.flag(this, "all_tab", false)) listOf(Group(ALL, "All", "")) + realGroups else realGroups
+        // Settings → "All configs in Default": the Default tab also lists every subscription's configs
+        val groups = realGroups
+        val allIn = allInDefault()
         if (groups.none { it.id == Store.tab }) Store.tab = "default"
         Store.setStr(this, "tab", Store.tab)
         // Rebuild pager pages only when the group set changes (add/delete subscription),
@@ -1035,7 +1042,7 @@ class MainActivity : Base() {
             for (g in groups) {
                 val c = chip(g.name, g.id == Store.tab)
                 c.setOnClickListener { selectTab(g.id, true) }
-                if (g.id != ALL) c.setOnLongClickListener { groupMenu(g); true }
+                c.setOnLongClickListener { groupMenu(g); true }
                 tabChips[g.id] = c
                 tabs.addView(c, lp(WRAP, WRAP).also { it.marginEnd = dp(6) })
             }
@@ -1044,7 +1051,7 @@ class MainActivity : Base() {
         val all = Store.profiles(this)   // decrypted once here; rows/cards use the caches below
         groupLists.clear(); groupUsed.clear()
         for (g in groups) {
-            val mine = if (g.id == ALL) all else all.filter { it.group == g.id }
+            val mine = if (g.id == "default" && allIn) all else all.filter { it.group == g.id }
             groupLists[g.id] = mine
             groupUsed[g.id] = mine.sumOf { it.used }
         }
@@ -1053,7 +1060,7 @@ class MainActivity : Base() {
             drawSubCard(g)
             val page = pageViews[g.id] ?: continue
             val mine = groupLists[g.id] ?: listOf()
-            page.empty.text = if (mine.isEmpty()) (if (g.id == "default" || g.id == ALL) "No configs yet.\n\nCopy a link (vless, vmess, trojan, ss, hysteria2, wireguard, UDP Custom) or a WireGuard file and tap 📋,\nscan a QR (▦), or add a subscription with ＋." else "This subscription is empty. Long press its tab to update it.") else ""
+            page.empty.text = if (mine.isEmpty()) (if (g.id == "default") "No configs yet.\n\nCopy a link (vless, vmess, trojan, ss, hysteria2, wireguard, UDP Custom) or a WireGuard file and tap 📋,\nscan a QR (▦), or add a subscription with ＋." else "This subscription is empty. Long press its tab to update it.") else ""
             page.empty.visibility = if (mine.isEmpty()) View.VISIBLE else View.GONE
         }
         notifyLists()
@@ -1486,7 +1493,7 @@ class MainActivity : Base() {
     /** Reorder inside its own subscription (or Default); other groups keep their places. */
     private fun moveConfig(p: Profile, by: Int) {
         val all = Store.profiles(this)
-        val moved = Store.moveInGroup(all, p.id, by)
+        val moved = Store.moveInGroup(all, p.id, by, whole = Store.tab == "default" && allInDefault())
         if (moved == null) { toast(if (by < 0) "Already at the top" else "Already at the bottom"); return }
         Store.saveProfiles(this, moved)
         reload()
@@ -1684,7 +1691,7 @@ class MainActivity : Base() {
     private fun drawSubCard(g: Group?, cfgUsed: Long = groupUsed[g?.id] ?: 0L) {
         val subCard = (g?.let { pageViews[it.id]?.subCard }) ?: return
         subCard.removeAllViews()
-        if (g == null || g.id == "default" || g.id == ALL) { subCard.visibility = View.GONE; return }
+        if (g == null || g.id == "default") { subCard.visibility = View.GONE; return }
         val panelUsed = g.up + g.down
         if (panelUsed == 0L && g.total == 0L && g.expire == 0L && cfgUsed == 0L) { subCard.visibility = View.GONE; return }
         subCard.visibility = View.VISIBLE
@@ -1847,7 +1854,7 @@ class MainActivity : Base() {
             val locked = n?.locked == true || Lock.isLockedLink(p.link)
             holder.name.text = n?.name?.ifEmpty { "No name" } ?: "Unknown link"
             holder.host.text = (if (locked) "🔒 Locked config" else RowStyle.addrLine(n)) +
-                (if (gid == ALL && p.group != "default") "  ·  📂 " + (groupNames[p.group] ?: "Subscription") else "")
+                (if (gid == "default" && p.group != "default") "  ·  📂 " + (groupNames[p.group] ?: "Subscription") else "")
             // Bottom line, left to right: protocol chip, [ms] box, [usage]
             // box, [plain rectangular flag] box — each its own colour.
             val protoText = RowStyle.protoLabel(n)

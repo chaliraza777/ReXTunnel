@@ -144,8 +144,14 @@ object Store {
      * Move config [id] by [by] places among the configs of its own group (Int.MIN_VALUE = to the
      * top of its group). Null when it can't move. Pure, unit-tested.
      */
-    internal fun moveInGroup(all: List<Profile>, id: String, by: Int): MutableList<Profile>? {
+    internal fun moveInGroup(all: List<Profile>, id: String, by: Int, whole: Boolean = false): MutableList<Profile>? {
         val p = all.firstOrNull { it.id == id } ?: return null
+        if (whole) {   // Default showing every config: move in the full list
+            val l = all.toMutableList(); val i = l.indexOfFirst { it.id == id }
+            val j = if (by == Int.MIN_VALUE) 0 else (i + by).coerceIn(0, l.size - 1)
+            if (j == i) return null
+            l.removeAt(i); l.add(j, p); return l
+        }
         val mine = all.filter { it.group == p.group }.toMutableList()
         val i = mine.indexOfFirst { it.id == id }
         val j = if (by == Int.MIN_VALUE) 0 else (i + by).coerceIn(0, mine.size - 1)

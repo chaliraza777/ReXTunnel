@@ -266,7 +266,7 @@ class SettingsActivity : Base() {
         sec("General")
         tog("boot", false, "Connect on start", "Connect the selected config when the phone starts")
         tog("nspeed", true, "Speed in notification", "Live ↓ ↑ speed, flag and line in the notification card (battery-friendly: pauses while the screen is off)")
-        tog("all_tab", false, "📚 All configs in one tab", "An All tab first: every config, subscriptions too, with its subscription name (📂) under it")
+        tog("all_tab", false, "📚 All configs in Default", "The Default tab also shows every subscription's configs, with the subscription name (📂) under each")
         tog("kill", false, "🛡 Kill switch", "If the VPN drops, internet stays blocked inside the VPN (no leak) until it reconnects or you disconnect yourself. App-level: for system-level blocking also turn on Always-on VPN below")
         tog("wakelock", false, "WakeLock", "Off saves battery. Turn on only if the VPN drops while the screen is off (keeps the CPU awake while connected)")
         sec("Connection")

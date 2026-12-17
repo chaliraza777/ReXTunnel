@@ -90,4 +90,11 @@ class SubRefreshTest {
         assertEquals(null, Store.moveInGroup(all, "s2", 1))   // already last of its group
         assertEquals(null, Store.moveInGroup(all, "nope", 1))
     }
+
+    @Test fun moveInWholeListWhenDefaultShowsAll() {
+        val all = listOf(Profile("a", "default", "l1"), Profile("s1", "sub", "l2"), Profile("b", "default", "l3"))
+        assertEquals(listOf("s1", "a", "b"), Store.moveInGroup(all, "s1", -1, whole = true)!!.map { it.id })
+        assertEquals(listOf("b", "a", "s1"), Store.moveInGroup(all, "b", Int.MIN_VALUE, whole = true)!!.map { it.id })
+        assertEquals(null, Store.moveInGroup(all, "b", 1, whole = true))
+    }
 }
