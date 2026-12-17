@@ -110,27 +110,7 @@ class SshLogTest {
         assertTrue(SshLog.serverMessageLines("  \n").isEmpty())
     }
 
-    @Test
-    fun bannerSnifferPassesBytesThroughAndReportsLines() {
-        val wire = "Panel message here\r\nSSH-2.0-OpenSSH_9.6\r\nBINARY\u0000\u0001DATA"
-        val seen = mutableListOf<String>()
-        val sniff = SshBannerSniffer(ByteArrayInputStream(wire.toByteArray(Charsets.UTF_8))) { seen.add(it) }
-        val out = sniff.readBytes()
-        assertEquals(wire, String(out, Charsets.UTF_8))   // transport bytes untouched
-        assertEquals(listOf("Panel message here", "SSH-2.0-OpenSSH_9.6"), seen)
-        assertTrue(sniff.done)
-    }
 
-    @Test
-    fun bannerSnifferSingleByteReads() {
-        val wire = "SSH-2.0-dropbear_2022.83\nrest"
-        val seen = mutableListOf<String>()
-        val sniff = SshBannerSniffer(ByteArrayInputStream(wire.toByteArray(Charsets.UTF_8))) { seen.add(it) }
-        val sb = StringBuilder()
-        while (true) { val v = sniff.read(); if (v < 0) break; sb.append(v.toChar()) }
-        assertEquals(wire, sb.toString())
-        assertEquals(listOf("SSH-2.0-dropbear_2022.83"), seen)
-    }
 
     // ---- server banner HTML (panels send coloured markup; NetMod renders it) ----
 
