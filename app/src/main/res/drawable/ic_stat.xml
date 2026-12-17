@@ -2,6 +2,6 @@
     <group android:translateY="-3">
         <path android:strokeColor="#FFFFFF" android:strokeWidth="9" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M24,80 V52 A30,30 0 0,1 84,52 V80" />
         <path android:strokeColor="#FFFFFF" android:strokeWidth="9" android:strokeLineCap="round" android:pathData="M16,82 H92" />
-        <path android:strokeColor="#FFFFFF" android:strokeWidth="9.5" android:strokeLineCap="round" android:pathData="M43,54 L65,76 M65,54 L43,76" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="9.5" android:strokeLineCap="round" android:pathData="M45,46 L63,64 M63,46 L45,64" />
     </group>
 </vector>

@@ -39,6 +39,10 @@ class Ovpn(
     private var lastSig = ""
     private var haveTun = false
     private val out = Any()
+    private var creds: Pair<String, String>? = null
+
+    /** Management protocol quoting: backslash and double quote escaped. */
+    private fun q(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
     val alive: Boolean get() = !dead && proc?.isAlive == true
 
@@ -47,7 +51,10 @@ class Ovpn(
         val bin = File(c.applicationInfo.nativeLibraryDir, "libovpn.so")
         if (!bin.exists()) throw Exception("OpenVPN engine is missing in this build")
         val cfg = File(c.filesDir, "ovpn.conf")
-        cfg.writeText(clean(n.extra))
+        creds = Node.ovpnCreds(n.extra)
+        // The login is answered over management (never a file directive): every auth-user-pass
+        // line is replaced by one bare "auth-user-pass" when the file wants a login.
+        cfg.writeText(clean(Node.ovpnForEngine(n.extra)))
         val ms = File(c.filesDir, "ovpn.sock"); ms.delete()
         val p = Procs.add(ProcessBuilder(bin.absolutePath, "--config", cfg.absolutePath, "--management", ms.absolutePath, "unix",
             "--management-hold", "--management-query-passwords", "--ifconfig-nowarn", "--verb", "3")
@@ -176,7 +183,12 @@ class Ovpn(
                 }
             }
             l.startsWith(">PASSWORD:Verification Failed") -> failed = AuthFail.message("OpenVPN")
-            l.startsWith(">PASSWORD:Need") -> failed = "This .ovpn file needs a username / password or a key passphrase (not supported)"
+            l.startsWith(">PASSWORD:Need 'Auth'") -> {
+                val cr = creds
+                if (cr == null) failed = "This .ovpn file needs a username and password: hold the config → Edit, write them and save"
+                else { send("username \"Auth\" " + q(cr.first) + "\n"); send("password \"Auth\" " + q(cr.second) + "\n") }
+            }
+            l.startsWith(">PASSWORD:Need") -> failed = "This .ovpn file needs a key passphrase (not supported)"
             l.startsWith(">FATAL:") -> failed = "OpenVPN: " + l.substringAfter(':').take(150)
         }
     }

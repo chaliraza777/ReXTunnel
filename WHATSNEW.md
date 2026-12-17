@@ -6,6 +6,8 @@
 - **Reconnect**: Settings → Reconnect tries (10 / Unlimited) and Wait between tries (3 / 5 / 10 s)
 - **Usage card** (day / week / month), IP leak test, Rex Toggle shortcut on long press
 - **Notification**: new card with live speed line
+- **OpenVPN editable**: username / password for free .ovpn files from the internet (asked right after import), and the whole config can be edited
+- **Logo**: the X now sits inside the tunnel, clear of the lines
 - Locked rext:// configs from older versions keep working
 - Only your own servers: no payload, bug-host or custom-SNI tricks; SSH only inside DNS tunnels (SlowDNS, VayDNS, Slipstream)
 

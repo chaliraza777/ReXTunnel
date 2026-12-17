@@ -1210,7 +1210,14 @@ class MainActivity : Base() {
         Core.log("Imported " + nodes.size + " config(s)")
         toast("Added " + nodes.size)
         reload()
-        if (nodes.size == 1 && nodes[0].type == "ovpn") { Store.profiles(this).lastOrNull()?.let { Store.select(this, it.id) }; refreshSelected(); toast("OpenVPN config added: tap ▶ to connect"); notifyLists() }
+        if (nodes.size == 1 && nodes[0].type == "ovpn") {
+            Store.profiles(this).lastOrNull()?.let { Store.select(this, it.id) }; refreshSelected(); notifyLists()
+            // a file from the internet that needs a login: open the editor so the user can write it
+            if (Node.ovpnNeedsAuth(nodes[0].extra) && Node.ovpnCreds(nodes[0].extra) == null) {
+                toast("This OpenVPN file needs a username and password")
+                Store.profiles(this).lastOrNull()?.let { startActivity(Intent(this, EditActivity::class.java).putExtra("id", it.id)) }
+            } else toast("OpenVPN config added: tap ▶ to connect")
+        }
         else if (nodes.size == 1 && nodes[0].locked) lockInfo(nodes[0])
         else if (nodes.size == 1) Store.profiles(this).lastOrNull()?.let { startActivity(Intent(this, EditActivity::class.java).putExtra("id", it.id)) }
     }
@@ -1407,9 +1414,13 @@ class MainActivity : Base() {
         if (Lock.isLockedLink(p.link)) { toast("Locked config: it can't be shared from this build"); return }   // blob that doesn't open here
         val link = n?.toLink() ?: p.link
         if (n?.type == "ovpn") {   // OpenVPN: the .ovpn file itself
+            // the saved login stays on this phone: files and links go out without it
+            val bare = Node.ovpnStripCreds(n.extra)
+            val shareLink = Node().also { x -> x.type = "ovpn"; x.extra = bare; x.name = n.name }.toLink()
             sheet(n.name, listOf(
-                Item("log", "Save as .ovpn file") { pendingSave = n.extra; saveFile.launch(n.name.replace(Regex("[^A-Za-z0-9 ._-]"), "").trim().ifEmpty { "config" } + ".ovpn") },
-                Item("share", "Share link") { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null)) },
+                Item("edit", "Edit (login, config)") { startActivity(Intent(this, EditActivity::class.java).putExtra("id", p.id)) },
+                Item("log", "Save as .ovpn file") { pendingSave = bare; saveFile.launch(n.name.replace(Regex("[^A-Za-z0-9 ._-]"), "").trim().ifEmpty { "config" } + ".ovpn") },
+                Item("share", "Share link") { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, shareLink), null)) },
             ))
             return
         }
@@ -1814,7 +1825,7 @@ class MainActivity : Base() {
             // locked configs can't be shared/edited, only viewed and deleted
             holder.lockB.visibility = if (locked) View.VISIBLE else View.GONE
             holder.shareB.visibility = if (locked) View.GONE else View.VISIBLE
-            holder.editB.visibility = if (!locked && n?.type != "ovpn") View.VISIBLE else View.GONE
+            holder.editB.visibility = if (!locked) View.VISIBLE else View.GONE
             if (holder.lastSel != sel) {   // glass card + green selected border, only when selection flips
                 holder.lastSel = sel
                 holder.card.background = press(if (sel) C.sel else C.card, dp(18).toFloat(), if (sel) C.green else C.line, if (sel) dp(2) else 1)

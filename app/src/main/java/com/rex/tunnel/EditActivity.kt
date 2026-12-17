@@ -40,7 +40,6 @@ class EditActivity : Base() {
         // A locked profile whose blob does not open here parses to a sealed placeholder:
         // refuse by the saved link itself, never fall through to a fresh editable config.
         if (n.locked || (p != null && Lock.isLockedLink(p.link))) { toast("Locked config: it can't be edited"); finish(); return }
-        if (n.type == "ovpn") { toast("OpenVPN configs can't be edited here; delete and re-import the .ovpn file"); finish(); return }
         group = p?.group ?: (intent.getStringExtra("group") ?: "default")
 
         val root = LinearLayout(this)
@@ -216,6 +215,7 @@ class EditActivity : Base() {
     private fun draw() {
         pane.removeAllViews()
         f.clear()
+        if (n.type == "ovpn") { drawOvpn(); return }
         choice("Protocol", listOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks", "socks" to "SOCKS5", "http" to "HTTP proxy", "hy2" to "Hysteria2", "wg" to "WireGuard", "udp" to "UDP Custom",
             "dnstt" to "SSH · SlowDNS (DNSTT)", "vay" to "SSH · VayDNS", "slip" to "SSH · Slipstream", "v2dns" to "V2Ray + DNS"),
             if (n.type == "ssh") "ssh" else n.type, compact = n.type == "ssh") {
@@ -496,7 +496,40 @@ class EditActivity : Base() {
 
     private fun err(t: String) { msg.text = t; toast(t) }
 
+    /** OpenVPN: name, login (for free .ovpn files from the internet) and the whole file, all editable. */
+    private fun drawOvpn() {
+        field("name", "Remarks", n.name, hint = "My OpenVPN")
+        val cr = Node.ovpnCreds(n.extra)
+        field("ovuser", "Username", cr?.first ?: "", hint = if (Node.ovpnNeedsAuth(n.extra)) "This file asks for a login" else "Only if the server asks for one")
+        field("ovpass", "Password", cr?.second ?: "", hint = "Password")
+        field("ovcfg", "OpenVPN config (.ovpn)", Node.ovpnStripCreds(n.extra).trimEnd(), hint = "client\ndev tun\nremote …", lines = 10)
+        f["ovcfg"]?.let { it.typeface = android.graphics.Typeface.MONOSPACE; it.textSize = 12f; it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS; it.isSingleLine = false; it.gravity = Gravity.TOP or Gravity.START }
+        pane.addView(label("The login is saved inside this config on the phone only. Lines that run programs or open files are left out when it connects.", 12.5f, C.muted).also { it.setPadding(dp(4), dp(10), dp(4), 0) })
+        msg = label("", 13f, C.red)
+        pane.addView(msg)
+    }
+
+    private fun saveOvpn() {
+        val name = f["name"]?.text?.toString()?.trim() ?: ""
+        val user = f["ovuser"]?.text?.toString()?.trim() ?: ""
+        val pass = f["ovpass"]?.text?.toString() ?: ""
+        val cfg = f["ovcfg"]?.text?.toString() ?: ""
+        val m = Node.ovpnConf(cfg, name) ?: run { err("This is not a working .ovpn file (it needs client, remote and ca)"); return }
+        if (Node.ovpnNeedsAuth(cfg) && user.isEmpty()) { err("This file asks for a login: write the username and password"); return }
+        m.extra = Node.ovpnWithCreds(m.extra, user, pass)
+        if (name.isNotEmpty()) m.name = name
+        n = m
+        val l = Store.profiles(this)
+        val link = n.toLink()
+        val p = l.firstOrNull { it.id == pid }
+        if (p != null) { p.link = link; p.ping = -1 } else { val id = UUID.randomUUID().toString(); l.add(Profile(id, group, link)); Store.select(this, id) }
+        Store.saveProfiles(this, l)
+        toast("Saved")
+        finish()
+    }
+
     private fun save() {
+        if (n.type == "ovpn") { saveOvpn(); return }
         read()
         if (n.type == "udp" && udpBad) { err("Write the UDP Custom line: host:port@username:password"); return }
         if (n.type in Node.TUNNELS && n.ns.isEmpty()) { err("Write the tunnel domain"); return }

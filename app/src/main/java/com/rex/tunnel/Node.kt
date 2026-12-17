@@ -832,6 +832,39 @@ class Node {
             return if (n.addr.isEmpty()) null else n
         }
 
+        private fun ovDir(l: String) = l.trim().trimStart('-').substringBefore(' ').substringBefore('\t').lowercase()
+
+        /** The .ovpn asks for a login (a bare "auth-user-pass" line, or an inline block). Pure, unit-tested. */
+        fun ovpnNeedsAuth(text: String): Boolean = text.contains("<auth-user-pass>", true) ||
+            text.lines().any { ovDir(it) == "auth-user-pass" }
+
+        /** Username / password saved inside the file (inline <auth-user-pass> block), or null. */
+        fun ovpnCreds(text: String): Pair<String, String>? {
+            val m = Regex("(?is)<auth-user-pass>\\s*\\n(.*?)</auth-user-pass>").find(text.replace("\r", "")) ?: return null
+            val ls = m.groupValues[1].lines().map { it.trimEnd() }.filter { it.isNotEmpty() }
+            val u = ls.getOrNull(0) ?: return null
+            return u to (ls.getOrNull(1) ?: "")
+        }
+
+        /** The file without any saved login (no inline block); a bare auth-user-pass line stays. */
+        fun ovpnStripCreds(text: String): String =
+            text.replace("\r", "").replace(Regex("(?is)\\n?<auth-user-pass>.*?</auth-user-pass>\\n?"), "\n").trimEnd() + "\n"
+
+        /** The file with this login saved inside it (empty user = no saved login). */
+        fun ovpnWithCreds(text: String, user: String, pass: String): String {
+            var t = ovpnStripCreds(text)
+            if (user.isEmpty()) return t
+            if (t.lines().none { ovDir(it) == "auth-user-pass" }) t = t.trimEnd() + "\nauth-user-pass\n"
+            return t.trimEnd() + "\n<auth-user-pass>\n" + user + "\n" + pass + "\n</auth-user-pass>\n"
+        }
+
+        /** What the engine gets: no saved login, and one bare auth-user-pass when a login is needed. */
+        fun ovpnForEngine(text: String): String {
+            val needs = ovpnNeedsAuth(text)
+            val body = ovpnStripCreds(text).lines().filterNot { ovDir(it) == "auth-user-pass" }.joinToString("\n").trimEnd()
+            return body + "\n" + (if (needs) "auth-user-pass\n" else "")
+        }
+
         /** All links in a text (one per line), or in its base64 form (subscriptions). */
         fun parseMany(text: String): List<Node> {
             try { ovpnConf(text, "")?.let { return listOf(it) } } catch (e: Exception) { }
