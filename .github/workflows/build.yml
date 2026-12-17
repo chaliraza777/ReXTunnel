@@ -180,7 +180,7 @@ jobs:
           cp app/build/outputs/apk/release/*.apk "out/ReXTunnel-${{ steps.ver.outputs.vn }}.apk"
           ls out
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ReXTunnel-${{ steps.ver.outputs.vn }}
           path: out/*.apk
