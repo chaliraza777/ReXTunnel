@@ -212,9 +212,11 @@ class MainActivity : Base() {
         (pager.getChildAt(0) as? RecyclerView)?.let { it.itemAnimator = null; it.overScrollMode = View.OVER_SCROLL_NEVER }
         pager.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
             override fun getItemCount() = pageGroups.size
-            override fun getItemViewType(position: Int) = position
+            // One view type per page id (not per position): when pages are added or removed
+            // (All tab on/off, new subscription) a recycled holder can never show another page.
+            override fun getItemViewType(position: Int) = pageType(pageGroups.getOrNull(position)?.id ?: "")
             override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
-                val v = pageViews[pageGroups.getOrNull(viewType)?.id]?.root ?: View(this@MainActivity)
+                val v = pageViews[pageTypeIds.getOrNull(viewType)?.substringAfter('|')]?.root ?: View(this@MainActivity)
                 (v.parent as? ViewGroup)?.removeView(v)
                 v.layoutParams = RecyclerView.LayoutParams(MATCH, MATCH)
                 return object : RecyclerView.ViewHolder(v) {}
@@ -434,6 +436,11 @@ class MainActivity : Base() {
     }
 
     private var pager: ViewPager2? = null
+    /** Page id per RecyclerView view type (see the pager adapter). */
+    private val pageTypeIds = mutableListOf<String>()
+    private var pageGen = 0
+    /** "generation|id": rebuilt pages get new types, so an old recycled page view is never reused. */
+    private fun pageType(id: String): Int { val k = "$pageGen|$id"; val i = pageTypeIds.indexOf(k); if (i >= 0) return i; pageTypeIds.add(k); return pageTypeIds.size - 1 }
     /** Subscription id → name, for the small "📂 name" on the All page. */
     private var groupNames: Map<String, String> = mapOf()
     private var gameBtn: TextView? = null
@@ -996,6 +1003,8 @@ class MainActivity : Base() {
             pageGroups = groups
             pageViews.clear()
             for (g in groups) pageViews[g.id] = buildPage(g)
+            pageGen++   // pages were rebuilt: fresh view types, no stale recycled page
+            (pager?.getChildAt(0) as? RecyclerView)?.recycledViewPool?.clear()
             pager?.adapter?.notifyDataSetChanged()
             // dots: one per subscription page, fixed size, scaled not resized
             dotsRow.removeAllViews()

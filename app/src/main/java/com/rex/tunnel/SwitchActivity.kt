@@ -93,7 +93,7 @@ class SwitchActivity : Base() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val sel = Store.selected(this)
-        tab = sel?.group ?: Store.tab
+        tab = sel?.group ?: Store.tab.takeIf { it != MainActivity.ALL } ?: "default"
         val dim = FrameLayout(this)
         dim.setBackgroundColor(0x99000000.toInt())
         dim.setOnClickListener { finish() }
@@ -161,7 +161,7 @@ class SwitchActivity : Base() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        tab = Store.selected(this)?.group ?: Store.tab
+        tab = Store.selected(this)?.group ?: Store.tab.takeIf { it != MainActivity.ALL } ?: "default"
         firstDraw = true
         if (::list.isInitialized) draw()
     }

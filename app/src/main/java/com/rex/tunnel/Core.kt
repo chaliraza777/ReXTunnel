@@ -419,6 +419,8 @@ object Core {
         repeat(tries) {
             try { val ms = k.measureDelay(testUrl(c)).toInt(); if (ms > 0 && (best < 0 || ms < best)) best = ms } catch (e: Throwable) { }
         }
+        // measureDelay can fail while the tunnel itself works: try once through our own SOCKS inbound
+        if (best < 0 && testProxyPort > 0) best = ToolsNet.socksPing(testProxyPort, testProxyUser, testProxyPass, testUrl(c))
         return best
     }
 

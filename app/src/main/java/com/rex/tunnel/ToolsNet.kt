@@ -301,6 +301,26 @@ object ToolsNet {
 
 
     /** One-shot HTTPS GET returning the body as text; throws on non-200. */
+    /**
+     * Ping through the tunnel's own authenticated loopback SOCKS inbound: time (ms) of one
+     * HTTPS request to [url] (e.g. generate_204), or -1. Fallback when Xray's measureDelay fails.
+     */
+    fun socksPing(port: Int, user: String, pass: String, url: String, timeoutMs: Int = 6000): Int {
+        if (port !in 1..65535) return -1
+        return try {
+            val u = java.net.URI(url)
+            val host = u.host ?: return -1
+            if (u.scheme != "https") return -1
+            val path = (u.rawPath?.ifEmpty { "/" } ?: "/") + (u.rawQuery?.let { "?$it" } ?: "")
+            val t0 = System.nanoTime()
+            openTls(Route(true, port, user, pass), host, timeoutMs).use { conn ->
+                val r = exchange(conn, host, path)
+                if (r.status !in 200..399) return -1
+            }
+            ((System.nanoTime() - t0) / 1_000_000).toInt().coerceAtLeast(1)
+        } catch (e: Exception) { -1 }
+    }
+
     private fun httpsGet(route: Route, host: String, path: String, timeoutMs: Int): String {
         openTls(route, host, timeoutMs).use { conn ->
             val r = exchange(conn, host, path)
