@@ -20,6 +20,8 @@ class SettingsActivity : Base() {
      *  toggle used to replay it on every row — the whole list flashed. */
     private var animateRows = true
     private val rulesPage by lazy { intent.getStringExtra("page") == "rules" }
+    /** Side bar → App filter: only the per-app section. */
+    private val appsPage by lazy { intent.getStringExtra("page") == "apps" }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,7 +35,7 @@ class SettingsActivity : Base() {
         back.gravity = Gravity.CENTER
         back.setOnClickListener { finish() }
         bar.addView(back, lp(dp(44), dp(44)))
-        bar.addView(label(if (rulesPage) "Rules" else "Settings", 18f, C.text, true))
+        bar.addView(label(if (rulesPage) "Rules" else if (appsPage) "App filter" else "Settings", 18f, C.text, true))
         root.addView(bar)
         pane = LinearLayout(this)
         pane.orientation = LinearLayout.VERTICAL
@@ -115,7 +117,7 @@ class SettingsActivity : Base() {
     private fun drawRules() {
         pane.addView(label("Changes apply at once (a connected VPN reconnects in a second).", 12f, C.muted).also { it.setPadding(dp(18), dp(6), dp(18), 0) })
         sec("Block")
-        val ads = Store.flag(this, "r_ads", false)
+        val ads = Store.flag(this, "r_ads", true)
         row("🚫 Block ads", if (!Core.hasGeo(this)) "Ad and tracker sites, on the phone. Downloads the ad list once (~2 MB)" else "Ad and tracker sites, on the phone", ads) {
             if (ads) { Store.setFlag(this, "r_ads", false); applied(); return@row }
             if (Core.hasGeo(this)) { Store.setFlag(this, "r_ads", true); applied(); return@row }
@@ -242,15 +244,29 @@ class SettingsActivity : Base() {
     private fun draw() {
         val y = if (::sv.isInitialized) sv.scrollY else 0
         pane.removeAllViews()
-        if (rulesPage) drawRules() else drawMain()
+        if (rulesPage) drawRules() else if (appsPage) drawPerApp() else drawMain()
         animateRows = false
         if (y > 0) sv.post { sv.scrollTo(0, y) }
+    }
+
+    private fun drawPerApp() {
+        sec("Per-app proxy")
+        val mode = Store.str(this, "apps_mode", "off")
+        val n = Store.str(this, "apps", "").split(",").count { it.isNotBlank() }
+        row("Mode", mapOf("off" to "All apps use the VPN", "only" to "Only selected apps use the VPN", "bypass" to "Selected apps skip the VPN")[mode] ?: "", null) {
+            val keys = arrayOf("off", "only", "bypass")
+            AlertDialog.Builder(this).setTitle("Per-app proxy")
+                .setSingleChoiceItems(arrayOf("Off (all apps)", "Only selected apps", "Bypass selected apps"), keys.indexOf(mode).coerceAtLeast(0)) { d, w -> Store.setStr(this, "apps_mode", keys[w]); d.dismiss(); draw() }
+                .show()
+        }
+        if (mode != "off") row("Choose apps", if (n == 0) "None selected" else "$n app(s) selected", null) { pickApps() }
     }
 
     private fun drawMain() {
         sec("General")
         tog("boot", false, "Connect on start", "Connect the selected config when the phone starts")
         tog("nspeed", true, "Speed in notification", "Live ↓ ↑ speed, flag and line in the notification card (battery-friendly: pauses while the screen is off)")
+        tog("all_tab", false, "📚 All configs in one tab", "An All tab first: every config, subscriptions too, with its subscription name (📂) under it")
         tog("kill", false, "🛡 Kill switch", "If the VPN drops, internet stays blocked inside the VPN (no leak) until it reconnects or you disconnect yourself. App-level: for system-level blocking also turn on Always-on VPN below")
         tog("wakelock", false, "WakeLock", "Off saves battery. Turn on only if the VPN drops while the screen is off (keeps the CPU awake while connected)")
         sec("Connection")
@@ -267,16 +283,7 @@ class SettingsActivity : Base() {
         row("My device ID", Lock.deviceId(this) + "  (tap to copy)", null) {
             (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("id", Lock.deviceId(this))); toast("Copied")
         }
-        sec("Per-app proxy")
-        val mode = Store.str(this, "apps_mode", "off")
-        val n = Store.str(this, "apps", "").split(",").count { it.isNotBlank() }
-        row("Mode", mapOf("off" to "All apps use the VPN", "only" to "Only selected apps use the VPN", "bypass" to "Selected apps skip the VPN")[mode] ?: "", null) {
-            val keys = arrayOf("off", "only", "bypass")
-            AlertDialog.Builder(this).setTitle("Per-app proxy")
-                .setSingleChoiceItems(arrayOf("Off (all apps)", "Only selected apps", "Bypass selected apps"), keys.indexOf(mode).coerceAtLeast(0)) { d, w -> Store.setStr(this, "apps_mode", keys[w]); d.dismiss(); draw() }
-                .show()
-        }
-        if (mode != "off") row("Choose apps", if (n == 0) "None selected" else "$n app(s) selected", null) { pickApps() }
+        drawPerApp()
         sec("Routing")
         tog("ipv6", false, "Enable IPv6", "Your server must support IPv6. Off = IPv6 is blocked inside the VPN, never leaked around it")
         tog("lan", true, "Bypass LAN", "Reach your router, printer and camera directly")

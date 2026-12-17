@@ -140,6 +140,21 @@ object Store {
         return false
     }
 
+    /**
+     * Move config [id] by [by] places among the configs of its own group (Int.MIN_VALUE = to the
+     * top of its group). Null when it can't move. Pure, unit-tested.
+     */
+    internal fun moveInGroup(all: List<Profile>, id: String, by: Int): MutableList<Profile>? {
+        val p = all.firstOrNull { it.id == id } ?: return null
+        val mine = all.filter { it.group == p.group }.toMutableList()
+        val i = mine.indexOfFirst { it.id == id }
+        val j = if (by == Int.MIN_VALUE) 0 else (i + by).coerceIn(0, mine.size - 1)
+        if (j == i) return null
+        mine.removeAt(i); mine.add(j, p)
+        var k = 0
+        return all.map { if (it.group == p.group) mine[k++] else it }.toMutableList()
+    }
+
     /** Same config across refreshes even if one field changed: protocol + name + server. */
     internal fun subKey(link: String): String =
         try { Node.parse(link)?.let { n -> n.type + "|" + n.name + "|" + n.addr + ":" + n.port } } catch (e: Exception) { null } ?: link

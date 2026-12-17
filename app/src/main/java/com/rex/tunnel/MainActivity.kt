@@ -40,6 +40,8 @@ class MainActivity : Base() {
         const val CONNECT = "com.rex.tunnel.CONNECT"
         const val TOGGLE = "com.rex.tunnel.TOGGLE"
         const val PING = "com.rex.tunnel.PING"
+        /** The virtual "All configs" page (Settings toggle); never stored as a group. */
+        const val ALL = "__all"
     }
     private val pool = Executors.newFixedThreadPool(6)
     private var list = listOf<Profile>()
@@ -432,6 +434,8 @@ class MainActivity : Base() {
     }
 
     private var pager: ViewPager2? = null
+    /** Subscription id → name, for the small "📂 name" on the All page. */
+    private var groupNames: Map<String, String> = mapOf()
     private var gameBtn: TextView? = null
 
     /** 🎮 Game mode on / off. Connected: reconnects with the new settings in a second. */
@@ -664,6 +668,7 @@ class MainActivity : Base() {
         sec("App")
         item(if (C.light) "moon" else "sun", if (C.light) "Dark theme" else "Light theme") { Store.setFlag(this, "light", !C.light); recreate() }
         item("globe", "Rules", "Block ads / torrent, sites direct or through the VPN") { startActivity(Intent(this, SettingsActivity::class.java).putExtra("page", "rules")) }
+        item("apps", "App filter", "Choose which apps use the VPN") { startActivity(Intent(this, SettingsActivity::class.java).putExtra("page", "apps")) }
         item("gear", "Settings") { startActivity(Intent(this, SettingsActivity::class.java)) }
         item("info", "About") {
             AlertDialog.Builder(this).setTitle("ReX Tunnel $v")
@@ -723,7 +728,20 @@ class MainActivity : Base() {
     }
 
     override fun onResume() {
-        super.onResume(); Core.listen(onCore); reload(); drawState(true); ui.post(tick); drawGame(); autoUsage()
+        super.onResume(); Core.listen(onCore); reload(); drawState(true); ui.post(tick); drawGame(); autoUsage(); autoAdList()
+    }
+
+    /** Block ads is ON by default: fetch the ad list (~2 MB) once in the background, then apply it. */
+    private fun autoAdList() {
+        if (!Store.flag(this, "r_ads", true) || Core.hasGeo(this)) return
+        val now = System.currentTimeMillis()
+        if (now - (Store.str(this, "geo_try", "0").toLongOrNull() ?: 0) < 6 * 3600_000L) return   // one try per 6 h
+        Store.setStr(this, "geo_try", now.toString())
+        val c = applicationContext
+        Thread {
+            val err = Core.downloadGeo(c)
+            if (err == null) { Core.log("Ad list ready: ads are blocked"); if (Core.state == Core.ON) TunService.restart(c) }
+        }.start()
     }
 
     /** Data used / limit / days left from the panel, refreshed quietly (configs are not touched). */
@@ -907,7 +925,9 @@ class MainActivity : Base() {
     /** Home segment (normal tap): close overlays, back to the Default page. */
     private fun homeTap() {
         if (logsVisible) showLogs(false)
-        selectTab("default", true)
+        // Ali: HOME goes to the tab of the config that is running (or chosen), not always Default
+        val g = selectedProfile?.group
+        selectTab(if (g != null && pageGroups.any { it.id == g }) g else "default", true)
         drawSegments()
     }
 
@@ -964,7 +984,10 @@ class MainActivity : Base() {
     private fun reload() {
         refreshSelected()
         lastListState = ""   // selection may have been renamed/edited elsewhere: let drawState redraw once
-        val groups = Store.groups(this)
+        val realGroups = Store.groups(this)
+        groupNames = realGroups.associate { it.id to it.name }
+        // Settings → "All configs in one tab": a first "All" page with every config
+        val groups = if (Store.flag(this, "all_tab", false)) listOf(Group(ALL, "All", "")) + realGroups else realGroups
         if (groups.none { it.id == Store.tab }) Store.tab = "default"
         Store.setStr(this, "tab", Store.tab)
         // Rebuild pager pages only when the group set changes (add/delete subscription),
@@ -1003,7 +1026,7 @@ class MainActivity : Base() {
             for (g in groups) {
                 val c = chip(g.name, g.id == Store.tab)
                 c.setOnClickListener { selectTab(g.id, true) }
-                c.setOnLongClickListener { groupMenu(g); true }
+                if (g.id != ALL) c.setOnLongClickListener { groupMenu(g); true }
                 tabChips[g.id] = c
                 tabs.addView(c, lp(WRAP, WRAP).also { it.marginEnd = dp(6) })
             }
@@ -1012,7 +1035,7 @@ class MainActivity : Base() {
         val all = Store.profiles(this)   // decrypted once here; rows/cards use the caches below
         groupLists.clear(); groupUsed.clear()
         for (g in groups) {
-            val mine = all.filter { it.group == g.id }
+            val mine = if (g.id == ALL) all else all.filter { it.group == g.id }
             groupLists[g.id] = mine
             groupUsed[g.id] = mine.sumOf { it.used }
         }
@@ -1021,7 +1044,7 @@ class MainActivity : Base() {
             drawSubCard(g)
             val page = pageViews[g.id] ?: continue
             val mine = groupLists[g.id] ?: listOf()
-            page.empty.text = if (mine.isEmpty()) (if (g.id == "default") "No configs yet.\n\nCopy a link (vless, vmess, trojan, ss, hysteria2, wireguard, UDP Custom) or a WireGuard file and tap 📋,\nscan a QR (▦), or add a subscription with ＋." else "This subscription is empty. Long press its tab to update it.") else ""
+            page.empty.text = if (mine.isEmpty()) (if (g.id == "default" || g.id == ALL) "No configs yet.\n\nCopy a link (vless, vmess, trojan, ss, hysteria2, wireguard, UDP Custom) or a WireGuard file and tap 📋,\nscan a QR (▦), or add a subscription with ＋." else "This subscription is empty. Long press its tab to update it.") else ""
             page.empty.visibility = if (mine.isEmpty()) View.VISIBLE else View.GONE
         }
         notifyLists()
@@ -1208,7 +1231,7 @@ class MainActivity : Base() {
         Store.add(this, g, nodes)
         Store.tab = g
         Core.log("Imported " + nodes.size + " config(s)")
-        toast("Added " + nodes.size)
+        if (nodes.size > 1) toast("Imported " + nodes.size + " configs")
         reload()
         if (nodes.size == 1 && nodes[0].type == "ovpn") {
             Store.profiles(this).lastOrNull()?.let { Store.select(this, it.id) }; refreshSelected(); notifyLists()
@@ -1216,10 +1239,10 @@ class MainActivity : Base() {
             if (Node.ovpnNeedsAuth(nodes[0].extra) && Node.ovpnCreds(nodes[0].extra) == null) {
                 toast("This OpenVPN file needs a username and password")
                 Store.profiles(this).lastOrNull()?.let { startActivity(Intent(this, EditActivity::class.java).putExtra("id", it.id)) }
-            } else toast("OpenVPN config added: tap ▶ to connect")
+            } else toast("Imported: " + nodes[0].name.ifEmpty { "OpenVPN config" })
         }
-        else if (nodes.size == 1 && nodes[0].locked) lockInfo(nodes[0])
-        else if (nodes.size == 1) Store.profiles(this).lastOrNull()?.let { startActivity(Intent(this, EditActivity::class.java).putExtra("id", it.id)) }
+        // Ali: an import just shows that it was imported, no editor / popup
+        else if (nodes.size == 1) toast("Imported: " + nodes[0].name.ifEmpty { "config" } + if (nodes[0].locked) " 🔒" else "")
     }
 
     private fun scanQr() {
@@ -1434,6 +1457,32 @@ class MainActivity : Base() {
         sheet(n?.name ?: "", items)
     }
 
+    /** Hold a config: move it, or connect / stop exactly this one (Rex Toggle). */
+    private fun holdMenu(p: Profile, n: Node?, card: View) {
+        val running = Core.state != Core.OFF && selectedId == p.id
+        val items = mutableListOf(
+            Item("power", if (running) "Rex Toggle: stop" else "Rex Toggle: connect this", if (running) C.red else C.green) {
+                if (running) TunService.stop(this)
+                else { Store.select(this, p.id); selectedId = p.id; selectedProfile = p; drawState(true)
+                       if (Core.state != Core.OFF) TunService.switchTo(this) else toggle() }
+            },
+            Item("sort", "Move up") { moveConfig(p, -1) },
+            Item("sort", "Move down") { moveConfig(p, 1) },
+            Item("sort", "Move to top") { moveConfig(p, Int.MIN_VALUE) },
+        )
+        sheet(n?.name?.ifEmpty { "Config" } ?: "Config", items)
+        card.postDelayed({ card.animate().scaleX(1f).scaleY(1f).translationZ(0f).setDuration(200).start() }, 350)
+    }
+
+    /** Reorder inside its own subscription (or Default); other groups keep their places. */
+    private fun moveConfig(p: Profile, by: Int) {
+        val all = Store.profiles(this)
+        val moved = Store.moveInGroup(all, p.id, by)
+        if (moved == null) { toast(if (by < 0) "Already at the top" else "Already at the bottom"); return }
+        Store.saveProfiles(this, moved)
+        reload()
+    }
+
     private fun lockInfo(n: Node) {
         val o = n.lock ?: run {
             AlertDialog.Builder(this).setTitle("🔒 " + n.name.ifEmpty { "Locked config" })
@@ -1626,7 +1675,7 @@ class MainActivity : Base() {
     private fun drawSubCard(g: Group?, cfgUsed: Long = groupUsed[g?.id] ?: 0L) {
         val subCard = (g?.let { pageViews[it.id]?.subCard }) ?: return
         subCard.removeAllViews()
-        if (g == null || g.id == "default") { subCard.visibility = View.GONE; return }
+        if (g == null || g.id == "default" || g.id == ALL) { subCard.visibility = View.GONE; return }
         val panelUsed = g.up + g.down
         if (panelUsed == 0L && g.total == 0L && g.expire == 0L && cfgUsed == 0L) { subCard.visibility = View.GONE; return }
         subCard.visibility = View.VISIBLE
@@ -1760,6 +1809,13 @@ class MainActivity : Base() {
                     Store.saveProfiles(c, Store.profiles(c).filter { it.id != p.id }); reload()
                 }.setNegativeButton("Cancel", null).show()
             }
+            card.setOnLongClickListener {
+                val p = holder.profile ?: return@setOnLongClickListener true
+                // lift the card a little while its menu is open
+                card.animate().scaleX(1.03f).scaleY(1.03f).translationZ(dp(10).toFloat()).setDuration(140).start()
+                holdMenu(p, holder.node, card)
+                true
+            }
             card.setOnClickListener {
                 val p = holder.profile ?: return@setOnClickListener
                 Store.select(c, p.id)
@@ -1781,7 +1837,8 @@ class MainActivity : Base() {
             val sel = selectedId == p.id   // cached selection, never Store.selected() per row
             val locked = n?.locked == true || Lock.isLockedLink(p.link)
             holder.name.text = n?.name?.ifEmpty { "No name" } ?: "Unknown link"
-            holder.host.text = if (locked) "🔒 Locked config" else RowStyle.addrLine(n)
+            holder.host.text = (if (locked) "🔒 Locked config" else RowStyle.addrLine(n)) +
+                (if (gid == ALL && p.group != "default") "  ·  📂 " + (groupNames[p.group] ?: "Subscription") else "")
             // Bottom line, left to right: protocol chip, [ms] box, [usage]
             // box, [plain rectangular flag] box — each its own colour.
             val protoText = RowStyle.protoLabel(n)

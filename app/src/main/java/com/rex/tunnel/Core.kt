@@ -506,7 +506,7 @@ object Core {
         }
         add(Store.str(c, "r_proxy", ""), "proxy")    // always through the VPN (wins over the rest)
         add(Store.str(c, "r_block", ""), "block")
-        if (Store.flag(c, "r_ads", false) && geoReady) rules.put(JSONObject().put("type", "field").put("domain", JSONArray().put("geosite:category-ads-all")).put("outboundTag", "block"))
+        if (Store.flag(c, "r_ads", true) && geoReady) rules.put(JSONObject().put("type", "field").put("domain", JSONArray().put("geosite:category-ads-all")).put("outboundTag", "block"))
         // torrent: TCP only. On UDP the sniffer can take game traffic for torrent (PUBG etc. would break)
         if (Store.flag(c, "r_bt", true)) rules.put(JSONObject().put("type", "field").put("network", "tcp").put("protocol", JSONArray().put("bittorrent")).put("outboundTag", "block"))
         add(Store.str(c, "r_direct", ""), "direct")

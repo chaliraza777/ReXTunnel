@@ -79,4 +79,15 @@ class SubRefreshTest {
         assertEquals(5, Battery.healthEvery(true))    // 5 polls × 3 s = 15 s
         assertEquals(20, Battery.healthEvery(false))  // 60 s with the screen off
     }
+
+    @Test fun moveInsideItsGroupOnly() {
+        val all = listOf(Profile("a", "default", "l1"), Profile("s1", "sub", "l2"), Profile("b", "default", "l3"),
+            Profile("s2", "sub", "l4"), Profile("c", "default", "l5"))
+        assertEquals(listOf("b", "s1", "a", "s2", "c"), Store.moveInGroup(all, "b", -1)!!.map { it.id })
+        assertEquals(listOf("a", "s2", "b", "s1", "c"), Store.moveInGroup(all, "s1", 1)!!.map { it.id })
+        assertEquals(listOf("c", "s1", "a", "s2", "b"), Store.moveInGroup(all, "c", Int.MIN_VALUE)!!.map { it.id })
+        assertEquals(null, Store.moveInGroup(all, "a", -1))   // already first
+        assertEquals(null, Store.moveInGroup(all, "s2", 1))   // already last of its group
+        assertEquals(null, Store.moveInGroup(all, "nope", 1))
+    }
 }
