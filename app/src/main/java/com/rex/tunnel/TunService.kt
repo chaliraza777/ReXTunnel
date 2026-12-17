@@ -33,6 +33,17 @@ import java.util.concurrent.TimeUnit
  * Reconnect tries and wait, from Settings (Ali's design): "Reconnect tries" 10 (default) or
  * Unlimited, "Wait between tries" 3 s (default), 5 s or 10 s. Pure parts unit-tested.
  */
+/**
+ * Battery saving while connected (pure, unit-tested): with the screen off the speed meter
+ * ticks every 5 s instead of 1 s, live/game ping stops, and the "is the server still
+ * answering" check runs every 60 s instead of 15 s. Traffic totals stay exact.
+ */
+internal object Battery {
+    fun meterSecs(screenOn: Boolean): Int = if (screenOn) 1 else 5
+    /** supervise() polls every 3 s: 5 polls = 15 s, 20 polls = 60 s. */
+    fun healthEvery(screenOn: Boolean): Int = if (screenOn) 5 else 20
+}
+
 internal object RetryWait {
     fun waitMs(setting: String): Long = when (setting.trim()) { "5 s" -> 5_000L; "10 s" -> 10_000L; else -> 3_000L }
     /** 0 = unlimited. */
@@ -72,7 +83,7 @@ class TunService : VpnService() {
     /** WakeLock (Settings, default ON): partial lock while a session runs,
      *  released on disconnect/stop/failure so it never drains idle battery. */
     private fun acquireWakeLock() {
-        if (!Store.flag(this, "wakelock", true)) return
+        if (!Store.flag(this, "wakelock", false)) return   // battery: off by default (a VPN service stays alive without it)
         try {
             val wl = wakeLock ?: (getSystemService(Context.POWER_SERVICE) as PowerManager)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ReXTunnel:vpn").also {
@@ -491,7 +502,7 @@ class TunService : VpnService() {
                 else { shutdown("Connection lost and auto reconnect is off: disconnected"); return }
                 fails = 0; continue
             }
-            if (o == null && Core.auto(this) && ++k % 5 == 0 && Core.state == Core.ON && !pinging) {
+            if (o == null && Core.auto(this) && ++k % Battery.healthEvery(screenOn()) == 0 && Core.state == Core.ON && !pinging) {
                 if (Core.tunnelPing(this, 1) > 0) fails = 0
                 else if (++fails >= 3 && hasNet) { reconnect(g, n, "No reply from the server for 45 s, reconnecting…"); fails = 0 }
             }
@@ -624,7 +635,9 @@ class TunService : VpnService() {
             var k = 0
             var orx = -1L; var otx = -1L
             while (alive(g)) {
-                Thread.sleep(1000)
+                val awake = screenOn()
+                val secs = Battery.meterSecs(awake)
+                Thread.sleep(secs * 1000L)
                 if (!alive(g)) break
                 var r = 0L; var t = 0L; var dr = 0L; var dt = 0L
                 val o = ovpn
@@ -645,16 +658,18 @@ class TunService : VpnService() {
                     } catch (e: Throwable) { }
                 }
                 if (!alive(g)) break   // a dead session's meter must not write into the next session
-                Core.rxSpeed = r; Core.txSpeed = t; directRx = dr; directTx = dt
+                Core.rxSpeed = r / secs; Core.txSpeed = t / secs; directRx = dr / secs; directTx = dt / secs
                 Core.sessRx += r; Core.sessTx += t
-                if (r + t > histPeak) histPeak = r + t
-                if (Core.state == Core.ON) { onSec++; contSec++ }
+                if ((r + t) / secs > histPeak) histPeak = (r + t) / secs
+                if (Core.state == Core.ON) { onSec += secs; contSec += secs }
                 else if (Core.state == Core.OFF) contSec = 0
                 if (Core.state == Core.ON) notifySpeed()
-                if (++k % 30 == 0) saveUsage(g)
+                k += secs
+                if (k % 30 < secs) saveUsage(g)
                 // live ping: ⚡ in the log (every 2 s, written to the log), or Game mode (every 4 s, shown only)
                 val game = Core.game(this)
-                if ((Core.live && k % 2 == 0 || game && !Core.live && k % 4 == 0) && o == null && Core.state == Core.ON && !pinging) {
+                // battery: no live/game ping while the screen is off
+                if (awake && (Core.live && k % 2 == 0 || game && !Core.live && k % 4 == 0) && o == null && Core.state == Core.ON && !pinging) {
                     pinging = true
                     Thread {
                         val ms = Core.tunnelPing(this, 1)
@@ -778,6 +793,10 @@ class TunService : VpnService() {
     private fun title(): String = Geo.flag(notifFlagCode()) + "  " + nameTitle()
 
     private var lastNotifKey = ""
+
+    private fun screenOn(): Boolean = try {
+        (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
+    } catch (e: Throwable) { true }
 
     private fun notifySpeed() {
         if (!on || !NotifGate.shouldShow(Core.state)) return

@@ -72,4 +72,11 @@ class SubRefreshTest {
         assertFalse(RetryWait.longWait(10))
         assertTrue(RetryWait.longWait(11))
     }
+
+    @Test fun batterySaving() {
+        assertEquals(1, Battery.meterSecs(true))
+        assertEquals(5, Battery.meterSecs(false))
+        assertEquals(5, Battery.healthEvery(true))    // 5 polls × 3 s = 15 s
+        assertEquals(20, Battery.healthEvery(false))  // 60 s with the screen off
+    }
 }

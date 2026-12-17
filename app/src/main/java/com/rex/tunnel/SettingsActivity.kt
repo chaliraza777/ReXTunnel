@@ -252,7 +252,7 @@ class SettingsActivity : Base() {
         tog("boot", false, "Connect on start", "Connect the selected config when the phone starts")
         tog("nspeed", true, "Speed in notification", "Live ↓ ↑ speed, flag and line in the notification card (battery-friendly: pauses while the screen is off)")
         tog("kill", false, "🛡 Kill switch", "If the VPN drops, internet stays blocked inside the VPN (no leak) until it reconnects or you disconnect yourself. App-level: for system-level blocking also turn on Always-on VPN below")
-        tog("wakelock", true, "WakeLock", "Keep the CPU awake while the VPN is connected (released on disconnect)")
+        tog("wakelock", false, "WakeLock", "Off saves battery. Turn on only if the VPN drops while the screen is off (keeps the CPU awake while connected)")
         sec("Connection")
         tog("autore", true, "Auto reconnect", "Try again after an error, reconnect when Wi-Fi / data changes or the server stops answering")
         if (Core.auto(this)) {
