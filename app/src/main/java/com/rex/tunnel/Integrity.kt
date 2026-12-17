@@ -88,7 +88,9 @@ object ApkSig {
     private const val V31 = 0x1b93ad61
     private val MAGIC = "APK Sig Block 42".toByteArray(Charsets.US_ASCII)
 
-    fun certDigests(f: File): List<String> = try {
+    fun certDigests(f: File): List<String> = try { read(f) } catch (e: Throwable) { emptyList() }
+
+    private fun read(f: File): List<String> {
         RandomAccessFile(f, "r").use { raf ->
             val len = raf.length()
             if (len < 22 || len > 2_000_000_000L) return emptyList()
@@ -108,12 +110,14 @@ object ApkSig {
             if (size < 24 || size > cdOff - 8 || size > 64L * 1024 * 1024) return emptyList()
             val block = ByteArray(size.toInt() + 8)
             raf.seek(cdOff - size - 8); raf.readFully(block)
-            fromBlock(block)
+            return fromBlock(block)
         }
-    } catch (e: Throwable) { emptyList() }
+    }
 
     /** [block] = the whole signing block (leading size … trailing magic). */
-    internal fun fromBlock(block: ByteArray): List<String> = try {
+    internal fun fromBlock(block: ByteArray): List<String> = try { parseBlock(block) } catch (e: Throwable) { emptyList() }
+
+    private fun parseBlock(block: ByteArray): List<String> {
         val b = ByteBuffer.wrap(block).order(ByteOrder.LITTLE_ENDIAN)
         val first = b.getLong(0)
         if (first != block.size - 8L) return emptyList()
@@ -127,8 +131,8 @@ object ApkSig {
             p += 8 + l.toInt()
         }
         val v = found[V31] ?: found[V3] ?: found[V2] ?: return emptyList()
-        signers(v)
-    } catch (e: Throwable) { emptyList() }
+        return signers(v)
+    }
 
     private fun slice(b: ByteBuffer, off: Int, n: Int): ByteBuffer {
         require(off >= 0 && n >= 0 && off + n <= b.limit())
