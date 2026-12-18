@@ -167,6 +167,44 @@ object Core {
 
     fun dns(c: Context) = cleanDns(listOf(Store.str(c, "dns1", "1.1.1.1"), Store.str(c, "dns2", "1.0.0.1")))
 
+    // Proxy tethering ports really used this connection (a busy port moves to a free one).
+    @Volatile var tetherSocks = 0
+    @Volatile var tetherHttp = 0
+    /** true = this connection runs without the tethering inbounds (their ports could not be opened). */
+    @Volatile var tetherSkip = false
+
+    /** Is [p] free on this phone for TCP and UDP? Another VPN or proxy app often keeps 10808 / 10809 open. */
+    internal fun portFree(p: Int): Boolean {
+        if (p !in 1..65535) return false
+        return try {
+            java.net.ServerSocket().use { s -> s.reuseAddress = true; s.bind(java.net.InetSocketAddress(p)) }
+            java.net.DatagramSocket(null).use { u -> u.reuseAddress = true; u.bind(java.net.InetSocketAddress(p)) }
+            true
+        } catch (e: Exception) { false }
+    }
+
+    /** [want] if it is free, else the next free port after it (never one in [avoid]). */
+    internal fun freePort(want: Int, avoid: Set<Int>): Int {
+        if (want !in avoid && portFree(want)) return want
+        for (p in (want + 1)..minOf(want + 400, 65535)) if (p !in avoid && portFree(p)) return p
+        return try { java.net.ServerSocket(0).use { it.localPort } } catch (e: Exception) { want }
+    }
+
+    /** Pick the tethering ports for this connection and remember them for the log and Settings. */
+    fun tetherPorts(c: Context): Pair<Int, Int> {
+        // Require password is off by default: reset it once on phones where it was left on.
+        if (!Store.flag(c, "share_auth_reset1", false)) { Store.setFlag(c, "share_auth", false); Store.setFlag(c, "share_auth_reset1", true) }
+        val ws = portOr(Store.str(c, "socks", "10808"), 10808)
+        var wh = portOr(Store.str(c, "http", "10809"), 10809)
+        if (wh == ws) wh = if (ws < 65535) ws + 1 else ws - 1
+        val s = freePort(ws, setOf())
+        val h = freePort(wh, setOf(s))
+        if (s != ws) log("Note: port $ws is used by another app (another VPN or proxy?) — tethering SOCKS uses $s")
+        if (h != wh) log("Note: port $wh is used by another app (another VPN or proxy?) — tethering HTTP uses $h")
+        tetherSocks = s; tetherHttp = h
+        return Pair(s, h)
+    }
+
     /** Proxy-tethering SOCKS5 settings (pure, unit-tested): password only when required. */
     internal fun tetherSocksSettings(requirePassword: Boolean, accounts: JSONArray): JSONObject =
         if (requirePassword) JSONObject().put("auth", "password").put("accounts", accounts).put("udp", true).put("userLevel", 8)
@@ -211,17 +249,17 @@ object Core {
         if (tun) {
             ins.put(JSONObject().put("tag", "tun").put("protocol", "tun")
                 .put("settings", JSONObject().put("name", "xray0").put("MTU", mtu(c)).put("userLevel", 8)).put("sniffing", sniff))
-            val share = Store.flag(c, "share", false)
+            val share = Store.flag(c, "share", false) && !tetherSkip
             // The local SOCKS / HTTP ports are opened only for proxy tethering. Otherwise any app on the phone could
             // find them (VPN detection) or use them to get around the per-app choice.
             // Tethering login is optional (Settings -> Require password, default off at the
             // owner's request). When on, SOCKS5/HTTP need the generated login; when off,
             // anyone on the hotspot/Wi-Fi can use the proxy, so Settings shows a warning.
+            val tp = if (share) tetherPorts(c) else Pair(0, 0)   // busy port (another VPN app) = next free one
             val shareAuth = Store.flag(c, "share_auth", false)
             val acct = JSONArray().put(JSONObject().put("user", Store.shareUser(c)).put("pass", Store.sharePass(c)))
-            val socksPort = portOr(Store.str(c, "socks", "10808"), 10808)
-            var httpPort = portOr(Store.str(c, "http", "10809"), 10809)
-            if (httpPort == socksPort) httpPort = if (socksPort < 65535) socksPort + 1 else socksPort - 1   // same port twice = Xray never starts
+            val socksPort = tp.first
+            val httpPort = tp.second
             if (share) ins.put(JSONObject().put("tag", "socks").put("listen", "0.0.0.0")
                 .put("port", socksPort).put("protocol", "socks")
                 .put("settings", tetherSocksSettings(shareAuth, acct)).put("sniffing", sniff))

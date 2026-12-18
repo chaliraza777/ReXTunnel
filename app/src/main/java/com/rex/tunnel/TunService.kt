@@ -299,16 +299,25 @@ class TunService : VpnService() {
         if (!alive(g)) throw Stopped()
         Core.log(SshLog.customDns(Core.dns(this)))
         Core.log("Starting DNS forwarder")
-        c.startLoop(Core.config(this, n, true, port, helper?.ports?.drop(1) ?: listOf()), fd.fd)
+        Core.tetherSkip = false
+        val more = helper?.ports?.drop(1) ?: listOf()
+        val share = Store.flag(this, "share", false)
+        try { c.startLoop(Core.config(this, n, true, port, more), fd.fd) }
+        catch (e: Throwable) { if (!share || e is Stopped) throw e; Core.log("Proxy tethering: " + (e.message ?: "could not open its ports")) }
+        if (!c.isRunning && share && alive(g)) {
+            // The tethering ports could not be opened (taken by another app): connect without
+            // tethering instead of failing the whole VPN.
+            Core.tetherSkip = true
+            Core.log("Proxy tethering is off for this connection: its ports are busy. Close the other VPN/proxy app or change the ports in Settings")
+            try { if (c.isRunning) c.stopLoop() } catch (e: Throwable) { }
+            c.startLoop(Core.config(this, n, true, port, more), fd.fd)
+        }
         if (!c.isRunning) throw Exception("Xray did not start")
-        if (Store.flag(this, "share", false)) {
+        if (share && !Core.tetherSkip) {
             // Proxy tethering inbounds (the only local proxy listeners in this architecture;
             // they bind 0.0.0.0 for hotspot devices, there is no 127.0.0.1 HTTP proxy).
-            val socksPort = Core.portOr(Store.str(this, "socks", "10808"), 10808)
-            var httpPort = Core.portOr(Store.str(this, "http", "10809"), 10809)
-            if (httpPort == socksPort) httpPort = if (socksPort < 65535) socksPort + 1 else socksPort - 1
-            Core.log("HTTP proxy listening on 0.0.0.0:" + httpPort)
-            Core.log("SOCKS proxy listening on 0.0.0.0:" + socksPort)
+            Core.log("HTTP proxy listening on 0.0.0.0:" + Core.tetherHttp)
+            Core.log("SOCKS proxy listening on 0.0.0.0:" + Core.tetherSocks)
         }
         if (!alive(g)) { try { c.stopLoop() } catch (e: Throwable) { }; throw Stopped() }
         Core.running = c
@@ -319,13 +328,13 @@ class TunService : VpnService() {
         Core.go(Core.ON)
         Core.log("VPN service started")
         Core.log("Connected")
-        if (Store.flag(this, "share", false) && n.type != "ovpn") {
+        if (Store.flag(this, "share", false) && n.type == "ovpn") Core.log("Proxy tethering works with Xray / SSH configs, not OpenVPN")
+        if (Store.flag(this, "share", false) && n.type != "ovpn" && !Core.tetherSkip) {
             val ips = Core.hotspotIps()
             if (ips.isEmpty()) Core.log("Proxy tethering on: turn on the hotspot, then see Settings → Proxy tethering")
             else {
-                val socksPort = Core.portOr(Store.str(this, "socks", "10808"), 10808)
-                var httpPort = Core.portOr(Store.str(this, "http", "10809"), 10809)
-                if (httpPort == socksPort) httpPort = if (socksPort < 65535) socksPort + 1 else socksPort - 1
+                val socksPort = Core.tetherSocks
+                val httpPort = Core.tetherHttp
                 Core.log("Proxy tethering enabled")
                 for (ip in ips) {
                     Core.log("Proxy tethering · Type: HTTP, Address: " + ip + ":" + httpPort)

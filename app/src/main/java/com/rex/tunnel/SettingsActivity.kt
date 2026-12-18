@@ -306,8 +306,16 @@ class SettingsActivity : Base() {
                 row("Proxy login", Store.shareUser(this) + " / \u2022\u2022\u2022\u2022  (tap to copy)", null) { copy(Store.shareUser(this) + ":" + Store.sharePass(this)) }
             else
                 row("⚠ No password", "Anyone on your hotspot/Wi-Fi can use this proxy. Turn on Require password above to lock it", null) { }
+            // the ports really in use (a busy port moves to the next free one while connected)
+            val on = Core.running != null && !Core.tetherSkip && Core.tetherSocks > 0
+            val hp = if (on) Core.tetherHttp.toString() else Store.str(this, "http", "10809")
+            val sp = if (on) Core.tetherSocks.toString() else Store.str(this, "socks", "10808")
+            if (on && (hp != Store.str(this, "http", "10809") || sp != Store.str(this, "socks", "10808")))
+                row("Ports moved", "Your ports were used by another app (another VPN?), so free ones are used now", null) { }
+            if (Core.running != null && Core.tetherSkip)
+                row("⚠ Tethering is off right now", "Its ports are busy. Close the other VPN/proxy app or change the ports, then reconnect", null) { }
             for (ip in ips) {
-                val h = ip + ":" + Store.str(this, "http", "10809"); val so = ip + ":" + Store.str(this, "socks", "10808")
+                val h = "$ip:$hp"; val so = "$ip:$sp"
                 row("HTTP proxy  ·  $h", "Tap to copy", null) { copy(h) }
                 row("SOCKS5  ·  $so", "Tap to copy", null) { copy(so) }
                 row("Copy both", "For sending to the other device", null) { copy("HTTP proxy: $h\nSOCKS5: $so" + if (Store.flag(this, "share_auth", false)) "\nLogin: " + Store.shareUser(this) + " / " + Store.sharePass(this) else "") }
