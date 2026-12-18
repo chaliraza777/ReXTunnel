@@ -263,6 +263,8 @@ fun flagTitle(code: String?, title: String): String = Geo.flag(code) + "  " + ti
 fun notifSpeedLine(label: String, up: String, down: String): String = "$label:  $up↑  $down↓"
 
 /** Professional glass update popup: logo, new version, highlights, Update now / Later / Skip. */
+private fun core_dismissLater(d: android.app.Dialog) { Core.main.postDelayed({ try { d.dismiss() } catch (e: Exception) { } }, 1500) }
+
 fun android.app.Activity.updatePopup(info: Update.Info, onLater: () -> Unit, onSkip: () -> Unit) {
     val d = android.app.Dialog(this)
     d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
@@ -279,9 +281,32 @@ fun android.app.Activity.updatePopup(info: Update.Info, onLater: () -> Unit, onS
     val hl = Update.highlights(info.notes)
     if (hl.isNotEmpty()) root.addView(label(hl, 13f, C.text).also { it.setPadding(0, dp(14), 0, 0); it.setLineSpacing(0f, 1.25f) })
     val upd = button("⬇  Update now", true)
-    upd.setOnClickListener { d.dismiss(); try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(info.url))) } catch (e: Exception) { } }
     root.addView(upd, lp(MATCH, WRAP).also { it.topMargin = dp(20) })
     val row = LinearLayout(this); row.gravity = Gravity.CENTER
+    // Update inside the app: download (through the VPN when it is on), install, the APK is deleted after
+    var cancelled = false
+    val bar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+    bar.max = 100; bar.progressTintList = android.content.res.ColorStateList.valueOf(C.accent); bar.visibility = View.GONE
+    val status = label("", 12f, C.muted).also { it.gravity = Gravity.CENTER; it.visibility = View.GONE; it.setPadding(0, dp(6), 0, 0) }
+    upd.setOnClickListener {
+        if (info.apk.isEmpty()) { d.dismiss(); try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(info.url))) } catch (e: Exception) { }; return@setOnClickListener }
+        if (!Installer.allowed(this)) return@setOnClickListener
+        upd.visibility = View.GONE; row.visibility = View.GONE
+        bar.visibility = View.VISIBLE; status.visibility = View.VISIBLE; status.text = "Downloading…"
+        d.setCancelable(false)
+        Installer.run(this, info.apk, { cancelled },
+            progress = { pct, got ->
+                bar.isIndeterminate = pct < 0; if (pct >= 0) bar.progress = pct
+                status.text = (if (pct >= 0) "Downloading…  $pct%" else "Downloading…") + "  ·  " + String.format(Locale.US, "%.1f MB", got / 1048576.0)
+            },
+            done = { err ->
+                if (err == null) { status.text = "Installing…"; d.setCancelable(true); core_dismissLater(d) }
+                else if (err.isNotEmpty()) { status.text = err; status.setTextColor(C.red); upd.visibility = View.VISIBLE; row.visibility = View.VISIBLE; bar.visibility = View.GONE; d.setCancelable(true) }
+            })
+    }
+    d.setOnDismissListener { cancelled = true }
+    root.addView(bar, lp(MATCH, WRAP).also { it.topMargin = dp(18) })
+    root.addView(status, lp(MATCH, WRAP))
     val later = label("Later", 14f, C.accent, true); later.setPadding(dp(18), dp(12), dp(18), dp(6))
     later.setOnClickListener { d.dismiss(); onLater() }
     val skip = label("Skip this version", 14f, C.muted); skip.setPadding(dp(18), dp(12), dp(18), dp(6))

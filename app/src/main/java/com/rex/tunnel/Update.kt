@@ -3,9 +3,7 @@ package com.rex.tunnel
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
 import java.net.URI
-import java.net.URL
 
 /** Checks GitHub Releases for a newer ReX Tunnel and reports the version + download page. */
 object Update {
@@ -15,7 +13,19 @@ object Update {
     private const val API = "https://api.github.com/repos/chaliraza777/ReXTunnel/releases?per_page=30"
     private const val PAGE = "https://github.com/chaliraza777/ReXTunnel/releases/latest"
 
-    data class Info(val latest: String, val current: String, val newer: Boolean, val url: String, val notes: String, val published: Long = 0)
+    data class Info(val latest: String, val current: String, val newer: Boolean, val url: String, val notes: String, val published: Long = 0, val apk: String = "")
+
+    private const val DL = "https://github.com/chaliraza777/ReXTunnel/releases/download/"
+    /** The release's APK file, only from this repo's own downloads. */
+    internal fun apkOf(o: JSONObject): String {
+        val a = o.optJSONArray("assets") ?: return ""
+        for (i in 0 until a.length()) {
+            val x = a.optJSONObject(i) ?: continue
+            val u = x.optString("browser_download_url")
+            if (x.optString("name").endsWith(".apk", true) && u.startsWith(DL) && !u.contains("/../")) return u
+        }
+        return ""
+    }
 
     // v1.2.3, 1.2, v0.1.10-beta2 … anything else (dates, words) is not a version.
     private val VER = Regex("""^[vV]?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$""")
@@ -71,7 +81,7 @@ object Update {
         val tag = o.optString("tag_name").trim().ifEmpty { o.optString("name").trim() }
         val v = parseVer(tag) ?: return null
         val latest = v.first.joinToString(".") + if (v.second.isEmpty()) "" else "-" + v.second
-        return Info(latest, cur, newer(latest, cur), trustedPage(o.optString("html_url")), o.optString("body").take(1000), publishedAt(o))
+        return Info(latest, cur, newer(latest, cur), trustedPage(o.optString("html_url")), o.optString("body").take(1000), publishedAt(o), apkOf(o))
     }
 
     /**
@@ -111,6 +121,20 @@ object Update {
         }
     } catch (e: Throwable) { null }
 
+    /** Public release from github.com/…/releases/latest (no API limit): its tag and APK. */
+    internal fun latestFromPage(cur: String): Info? = Net.fetch(PAGE, "ReXTunnel", follow = false) { h ->
+        val loc = h.getHeaderField("Location") ?: throw Exception("no redirect")
+        infoFromTagUrl(loc, cur)
+    }
+    internal fun infoFromTagUrl(loc: String, cur: String): Info? {
+        val tag = loc.substringAfter("/releases/tag/", "").substringBefore('?').substringBefore('#')
+        val v = parseVer(tag) ?: return null
+        if (v.second.isNotEmpty() || parseVer(cur) == null) return null
+        val latest = v.first.joinToString(".")
+        return Info(latest, cur, newer(latest, cur), trustedPage("https://github.com/chaliraza777/ReXTunnel/releases/tag/$tag"), "", 0,
+            DL + tag + "/ReXTunnel-" + latest + ".apk")
+    }
+
     const val CHECK_EVERY_MS = 6 * 60 * 60_000L        // auto-check at most every 6 hours
     const val SNOOZE_MS = 24 * 60 * 60_000L            // "Later" snoozes the popup for a day
 
@@ -133,21 +157,23 @@ object Update {
     fun check(c: Context, post: (Info?) -> Unit) {
         Thread {
             val cur = try { c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+            val test = Store.flag(c, "testupd", false)
+            // through the tunnel when the VPN is on (the plain internet can be blocked then), else straight
             val info = try {
-                val h = URL(API).openConnection() as HttpURLConnection
-                try {
-                    h.connectTimeout = 8000; h.readTimeout = 8000
+                Net.fetch(API, "ReXTunnel") { h ->
                     h.setRequestProperty("Accept", "application/vnd.github+json")
-                    h.setRequestProperty("User-Agent", "ReXTunnel")
                     if (h.responseCode != 200) throw Exception("HTTP " + h.responseCode)
                     val body = h.inputStream.use { inp ->
                         val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(16384)
                         while (out.size() < 1_048_576) { val k = inp.read(buf, 0, minOf(buf.size, 1_048_576 - out.size())); if (k < 0) break; out.write(buf, 0, k) }
                         String(out.toByteArray(), Charsets.UTF_8)
                     }
-                    parse(body, cur, Store.flag(c, "testupd", false))
-                } finally { h.disconnect() }
-            } catch (e: Throwable) { null }
+                    parse(body, cur, test) ?: throw Exception("no release")
+                }
+            } catch (e: Throwable) {
+                // GitHub's API allows few checks per IP (a shared VPN server runs out): ask the releases page instead
+                try { latestFromPage(cur) } catch (e2: Throwable) { null }
+            }
             Core.main.post { post(info) }
         }.start()
     }

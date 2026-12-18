@@ -169,4 +169,18 @@ class UpdateTest {
         val info = Update.parse(pubLater, "0.1.58", includePre = true)
         assertEquals("1.0.27", info!!.latest); assertTrue(info.newer)
     }
+
+    @Test fun apkFromAssetsOnlyFromThisRepo() {
+        val ok = """{"tag_name":"v1.1.2","prerelease":false,"draft":false,"html_url":"https://github.com/chaliraza777/ReXTunnel/releases/tag/v1.1.2","body":"","assets":[{"name":"ReXTunnel-1.1.2.apk","browser_download_url":"https://github.com/chaliraza777/ReXTunnel/releases/download/v1.1.2/ReXTunnel-1.1.2.apk"}]}"""
+        assertEquals("https://github.com/chaliraza777/ReXTunnel/releases/download/v1.1.2/ReXTunnel-1.1.2.apk", Update.parse("[$ok]", "1.1.1")!!.apk)
+        val bad = ok.replace("https://github.com/chaliraza777/ReXTunnel/releases/download/", "https://evil.example/")
+        assertEquals("", Update.parse("[$bad]", "1.1.1")!!.apk)
+    }
+
+    @Test fun releasesPageRedirectGivesTagAndApk() {
+        val i = Update.infoFromTagUrl("https://github.com/chaliraza777/ReXTunnel/releases/tag/v1.1.2", "1.1.1")!!
+        assertEquals("1.1.2", i.latest); assertTrue(i.newer)
+        assertEquals("https://github.com/chaliraza777/ReXTunnel/releases/download/v1.1.2/ReXTunnel-1.1.2.apk", i.apk)
+        assertNull(Update.infoFromTagUrl("https://github.com/chaliraza777/ReXTunnel/releases/tag/v1.1.2-beta.3", "1.1.1"))
+    }
 }

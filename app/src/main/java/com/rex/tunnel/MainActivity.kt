@@ -1911,8 +1911,19 @@ class MainActivity : Base() {
     inner class LogAd : BaseAdapter() {
         /** Cached snapshot, refreshed once per (coalesced) notify: getCount/getItem/getView are O(1). */
         private var snap: List<String> = listOf()
+        /** Only the latest connection shows; earlier ones fold into one row (Copy still copies everything). */
+        private var showAll = false
+        private val EARLIER = "\u0000earlier"; private val LATEST_ONLY = "\u0000latest"
         fun refresh() {
-            snap = synchronized(Core.logs) { ArrayList(Core.logs) }   // sidha: chronological, oldest top, newest bottom
+            val all = synchronized(Core.logs) { ArrayList(Core.logs) }   // sidha: chronological, oldest top, newest bottom
+            var start = 0
+            for (i in all.indices.reversed()) if (i < all.size - 1 && all[i].endsWith(Core.DISCONNECT_SEPARATOR)) { start = i + 1; break }
+            if (all.isEmpty()) showAll = false
+            snap = when {
+                start == 0 -> all
+                showAll -> listOf(LATEST_ONLY) + all
+                else -> listOf(EARLIER + start) + all.subList(start, all.size)
+            }
             notifyDataSetChanged()
         }
         override fun getCount() = snap.size
@@ -1920,6 +1931,15 @@ class MainActivity : Base() {
         override fun getItemId(position: Int) = position.toLong()
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             val s = snap.getOrNull(position) ?: ""
+            if (s.startsWith(EARLIER) || s == LATEST_ONLY) {   // fold row: earlier connections
+                val n = s.removePrefix(EARLIER)
+                val t = (convertView as? TextView) ?: label("", 11f, C.muted).also { it.setPadding(0, dp(6), 0, dp(8)) }
+                t.typeface = android.graphics.Typeface.DEFAULT_BOLD; t.gravity = android.view.Gravity.CENTER
+                t.setTextColor(C.accent)
+                t.text = if (s == LATEST_ONLY) "▾  Show only the latest connection" else "▸  Earlier connections ($n lines)  ·  latest below"
+                t.setOnClickListener { showAll = s != LATEST_ONLY; refresh(); if (!showAll) logList.setSelection(count - 1) }
+                return t
+            }
             // Important lines stand out: bold + colour by kind (LogStyle). Ordinary
             // lines stay regular log colour; copy-log is plain text either way.
             val kind = LogStyle.kind(s)
@@ -1940,7 +1960,7 @@ class MainActivity : Base() {
             }
             // Server-message lines: only the label is bold (below); the banner
             // itself keeps whatever bold/colour the panel sent.
-            t.typeface = if (kind != LogStyle.Kind.NORMAL && !s.contains("Server message: "))
+            t.typeface = if (kind in setOf(LogStyle.Kind.SUCCESS, LogStyle.Kind.ERROR, LogStyle.Kind.WARN, LogStyle.Kind.DISCONNECTED) && !s.contains("Server message: "))
                 android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
             else android.graphics.Typeface.MONOSPACE
             t.gravity = if (kind == LogStyle.Kind.SEPARATOR) android.view.Gravity.CENTER
@@ -1985,6 +2005,15 @@ class MainActivity : Base() {
                     if (st.scale != 1f) sp.setSpan(android.text.style.RelativeSizeSpan(st.scale), a, b, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
                 t.text = sp
+            }
+            // the time stays quiet grey, the message keeps its colour
+            if (kind != LogStyle.Kind.SEPARATOR && s.startsWith("[")) {
+                val e = s.indexOf(']')
+                if (e in 1..12) {
+                    val sp = android.text.SpannableString(t.text)
+                    sp.setSpan(android.text.style.ForegroundColorSpan(C.muted), 0, e + 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    t.text = sp
+                }
             }
             if (s.contains("Proxy tethering ·")) {
                 t.setTextColor(C.accent)
