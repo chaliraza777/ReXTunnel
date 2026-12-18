@@ -1,7 +1,5 @@
-# ReX Tunnel v1.1.1 🔧
+# ReX Tunnel v1.1.2 🚀
 
-- **Proxy tethering fixed**: when another VPN or proxy app keeps port 10808 / 10809 busy, the VPN no longer fails to connect ("address already in use") — tethering moves to the next free port and the log and Settings show the real address to use
-- If the tethering ports still cannot be opened, the VPN connects anyway (without tethering) and tells you why
-- **Require password is off by default** for proxy tethering (reset once on phones where it was left on); turn it on in Settings if you want a login
-- Settings → Proxy tethering shows the ports really in use while connected
-- OpenVPN configs say clearly that proxy tethering works with Xray / SSH configs
+- **Update check works while the VPN is on**: it goes through the VPN (then straight), and uses the releases page when GitHub's limit is reached on a shared server
+- **Update inside the app**: tap Update now → it downloads with a progress bar and installs; the downloaded APK is deleted afterwards, nothing stays on the phone
+- **Clearer logs**: only the latest connection shows (earlier ones fold into one row, tap to open), the time is grey, and only Connected / Error / Warning / Disconnected lines are bold
